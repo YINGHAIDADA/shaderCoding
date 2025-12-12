@@ -1,0 +1,14 @@
+{
+  "name": "shader-coding",
+  "version": "1.0.0",
+  "description": "一个基于WebGL的实时shader编辑和渲染工具",
+  "type": "module",
+  "scripts": {
+    "dev": "python3 -m http.server 8000",
+    "serve": "python -m SimpleHTTPServer 8000",
+    "start": "python3 -m http.server 8000"
+  },
+  "keywords": ["webgl", "shader", "glsl", "realtime", "editor"],
+  "author": "",
+  "license": "MIT"
+}
