@@ -216,8 +216,8 @@ class ShaderApp {
             const rightPercentage = 100 - leftPercentage;
             
             // 使用flex比例，分隔条固定4px
-            this.canvasContainer.style.width = `${leftPercentage}`;
-            this.editorContainer.style.width = `${rightPercentage}`;
+            this.canvasContainer.style.flex = `${leftPercentage} 1 0%`;
+            this.editorContainer.style.flex = `${rightPercentage} 1 0%`;
             this.resizer.style.flex = `0 0 4px`;
             
             // 调整画布大小
