@@ -249,9 +249,6 @@ class ShaderApp {
             this.editorContainer.style.flex = `${rightPercentage} 1 0%`;
             this.resizer.style.flex = `0 0 8px`;
                 
-                // 调整画布大小和编辑器
-                this.renderer.resizeCanvas();
-                this.editor.refresh();
             });
         };
         
@@ -266,11 +263,6 @@ class ShaderApp {
                     resizeFrame = null;
                 }
                 
-                // 确保最终调整一次
-                setTimeout(() => {
-                    this.renderer.resizeCanvas();
-                    this.editor.refresh();
-                }, 0);
                 
                 // 保存布局偏好
                 this.saveLayoutPreference();
@@ -292,6 +284,38 @@ class ShaderApp {
                 this.editor.refresh();
             }, 100);
         });
+        
+        // 为 canvasContainer 添加 ResizeObserver，监听容器尺寸变化
+        if (typeof ResizeObserver !== 'undefined') {
+            let canvasResizeTimeout = null;
+            
+            this.canvasResizeObserver = new ResizeObserver((entries) => {
+                for (const entry of entries) {
+                    const width = entry.contentRect.width;
+                    const height = entry.contentRect.height;
+                    
+                    console.log(`canvasContainer 尺寸变化: ${width}x${height}`);
+                    
+                    if (width > 0 && height > 0) {
+                        // 使用防抖，避免过多的刷新调用
+                        if (canvasResizeTimeout) {
+                            clearTimeout(canvasResizeTimeout);
+                        }
+                        
+                        canvasResizeTimeout = setTimeout(() => {
+                            console.log('ResizeObserver 触发画布刷新');
+                            this.renderer.resizeCanvas();
+                        }, 100);
+                    }
+                }
+            });
+            
+            // 观察 canvasContainer
+            this.canvasResizeObserver.observe(this.canvasContainer);
+            console.log('canvasContainer ResizeObserver 已启动');
+        } else {
+            console.warn('浏览器不支持 ResizeObserver');
+        }
         
         // 初始调整大小
         this.renderer.resizeCanvas();
@@ -986,6 +1010,27 @@ void main() {
         
         // 清空文件选择
         this.importFile.value = '';
+    }
+    
+    // 清理资源
+    dispose() {
+        // 断开 ResizeObserver
+        if (this.canvasResizeObserver) {
+            this.canvasResizeObserver.disconnect();
+            this.canvasResizeObserver = null;
+            console.log('canvasContainer ResizeObserver 已断开');
+        }
+        
+        // 清理其他资源
+        if (this.editor) {
+            this.editor.dispose();
+        }
+        
+        if (this.renderer) {
+            this.renderer.stop();
+        }
+        
+        console.log('ShaderApp 资源已清理');
     }
 }
 
