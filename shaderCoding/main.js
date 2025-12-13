@@ -450,7 +450,8 @@ void main() {
                 this.nodeViewContainer.style.display = '';
             }
             
-            this.editor.setValue(buffer.code);
+            // 使用 setValueSilently 避免触发 change 回调，因为这不是用户编辑导致的
+            this.editor.setValueSilently(buffer.code);
             this.nodeView.selectNode(id);
         }
     }

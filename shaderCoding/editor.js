@@ -113,6 +113,19 @@ export class CodeEditor {
         this.editor.setValue(value);
     }
     
+    // 静默设置编辑器内容（不触发 change 事件回调）
+    setValueSilently(value) {
+        // 临时禁用 change 回调
+        const callback = this.changeCallback;
+        this.changeCallback = null;
+        
+        // 设置值
+        this.editor.setValue(value);
+        
+        // 恢复回调
+        this.changeCallback = callback;
+    }
+    
     // 清空错误行高亮
     clearErrorLines() {
         this.errorLines.forEach(lineHandle => {
