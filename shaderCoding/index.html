@@ -563,15 +563,39 @@
         
         /* ===== 编译状态 ===== */
         #compileStatus {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 9999;
             font-family: var(--pixel-font);
             font-size: 9px;
+            pointer-events: none; /* 不阻挡鼠标事件 */
+            transition: opacity 0.3s ease;
         }
         
         #compileStatus > div {
             border: 3px solid;
-            padding: 10px 16px;
+            padding: 12px 24px;
             text-align: center;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+            box-shadow: 
+                0 4px 8px rgba(0,0,0,0.4),
+                0 8px 16px rgba(0,0,0,0.2);
+            animation: compileStatusPop 0.3s ease;
+        }
+        
+        @keyframes compileStatusPop {
+            0% {
+                transform: scale(0.8);
+                opacity: 0;
+            }
+            50% {
+                transform: scale(1.05);
+            }
+            100% {
+                transform: scale(1);
+                opacity: 1;
+            }
         }
         
         #compileStatus .success {
@@ -755,11 +779,6 @@
             </button>
             <input type="file" id="importFile" accept=".json" class="hidden">
         </div>
-        
-        <!-- 编译状态提示 -->
-        <div id="compileStatus" class="hidden" style="width: 100%; margin-top: 8px;">
-            <div></div>
-        </div>
     </div>
     
     <!-- 主容器 -->
@@ -805,6 +824,11 @@
                 </div>
             </div>
         </div>
+    </div>
+    
+    <!-- 编译状态提示 (悬浮固定位置) -->
+    <div id="compileStatus" class="hidden">
+        <div></div>
     </div>
     
     <!-- 加载JavaScript模块 -->

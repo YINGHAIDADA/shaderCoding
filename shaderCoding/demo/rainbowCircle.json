@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\nvoid main() {\n    // 归一化坐标，并修正宽高比\n    vec2 uv = gl_FragCoord.xy / iResolution.xy;\n    \n    // 修正宽高比，使圆形在任何比例下都是正圆\n    vec2 aspectRatio = vec2(iResolution.x / iResolution.y, 1.0);\n    vec2 correctedUV = (uv - 0.5) * aspectRatio + 0.5;\n    \n    // 创建渐变色\n    vec3 color = vec3(0.0);\n    \n    // 时间动画\n    float t = iTime * 0.5;\n    \n    // 彩虹渐变\n    color.r = 0.5 + 0.5 * sin(uv.x * 3.14159 + t);\n    color.g = 0.5 + 0.5 * sin(uv.y * 3.14159 + t + 2.0);\n    color.b = 0.5 + 0.5 * sin((uv.x + uv.y) * 3.14159 + t + 4.0);\n    \n    // 鼠标位置高亮效果\n    if (iMouse.z >= 0.0) {  // 鼠标按下时生效\n        // 将鼠标坐标转换为归一化坐标\n        vec2 mousePos = vec2(iMouse.x, iMouse.y) / iResolution.xy;\n        \n        // 修正鼠标坐标的宽高比\n        vec2 correctedMousePos = (mousePos - 0.5) * aspectRatio + 0.5;\n        \n        // 计算当前像素到鼠标位置的距离\n        float mouseDist = length(correctedUV - correctedMousePos);\n        \n        // 创建圆形高亮区域\n        float highlightRadius = 0.2;  // 高亮半径\n        float highlightFalloff = 0.1; // 衰减范围\n        \n        // 使用smoothstep创建平滑的高亮效果\n        float highlight = smoothstep(highlightRadius + highlightFalloff, \n                                   highlightRadius, mouseDist);\n        \n        // 添加脉冲动画效果（随时间变化）\n        float pulse = 0.5 + 0.5 * sin(iTime * 3.0);\n        highlight *= pulse;\n        \n        // 高亮颜色（金色）\n        vec3 highlightColor = vec3(1.0, 0.8, 0.2);\n        \n        // 混合高亮效果\n        color = mix(color, highlightColor, highlight * 0.8);\n        \n        // 添加边缘光晕效果\n        float glow = smoothstep(highlightRadius + highlightFalloff * 2.0, \n                              highlightRadius + highlightFalloff, mouseDist);\n        color = mix(color, vec3(1.0), glow * 0.3);\n    }\n    \n    // 添加固定的圆形图案（使用修正后的坐标）\n    vec2 center = vec2(0.5, 0.5);\n    float dist = length(correctedUV - center);\n    float circle = smoothstep(0.300, 0.298, dist);\n    \n    // 混合固定圆形\n    color = mix(color, vec3(1.0), circle * 0.5);\n    \n    gl_FragColor = vec4(color, 1.0);\n}",
+      "dependencies": []
+    }
+  ]
+}

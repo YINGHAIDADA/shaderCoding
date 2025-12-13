@@ -605,7 +605,7 @@ void main() {
         
         setTimeout(() => {
             this.compileStatus.classList.add('hidden');
-        }, 3000);
+        }, 1000);
     }
     
     // 显示错误
