@@ -33,6 +33,8 @@ class ShaderApp {
         this.autoCompile = document.getElementById('autoCompile');
         this.newBufferBtn = document.getElementById('newBufferBtn');
         this.toggleViewBtn = document.getElementById('toggleViewBtn');
+        this.toggleCRTBtn = document.getElementById('toggleCRTBtn');
+        this.toggleEditorBtn = document.getElementById('toggleEditorBtn');
         this.saveBtn = document.getElementById('saveBtn');
         this.exportBtn = document.getElementById('exportBtn');
         this.importBtn = document.getElementById('importBtn');
@@ -51,6 +53,8 @@ class ShaderApp {
         this.autoCompileEnabled = true;
         this.compileTimeout = null;
         this.currentAspectRatio = '16:9';
+        this.crtEnabled = true;
+        this.editorVisible = true;
         
         this.init();
     }
@@ -90,6 +94,12 @@ class ShaderApp {
         
         // 从LocalStorage加载
         this.loadFromStorage();
+        
+        // 加载CRT状态
+        this.loadCRTState();
+        
+        // 加载编辑器显隐状态
+        this.loadEditorState();
         
         // 延迟初始化，确保DOM已完全渲染
         setTimeout(() => {
@@ -162,6 +172,16 @@ class ShaderApp {
         // 视图切换
         this.toggleViewBtn.addEventListener('click', () => {
             this.toggleView();
+        });
+        
+        // CRT效果切换
+        this.toggleCRTBtn.addEventListener('click', () => {
+            this.toggleCRT();
+        });
+        
+        // 编辑器显隐切换
+        this.toggleEditorBtn.addEventListener('click', () => {
+            this.toggleEditor();
         });
         
         // 保存和导入导出
@@ -645,17 +665,113 @@ void main() {
         if (this.isNodeView) {
             this.editorWrapper.style.display = 'none';
             this.nodeViewContainer.style.display = '';
-            this.toggleViewBtn.querySelector('span:last-child').textContent = 'CodeEditor';
+            this.toggleViewBtn.querySelector('span:last-child').textContent = 'CODE';
             
             // 重新布局节点
             this.nodeView.relayout();
         } else {
             this.editorWrapper.style.display = '';
             this.nodeViewContainer.style.display = 'none';
-            this.toggleViewBtn.querySelector('span:last-child').textContent = 'NodeEditor';
+            this.toggleViewBtn.querySelector('span:last-child').textContent = 'NODE';
             
             // 刷新编辑器
             this.editor.refresh();
+        }
+    }
+    
+    // 切换CRT效果
+    toggleCRT() {
+        this.crtEnabled = !this.crtEnabled;
+        
+        if (this.crtEnabled) {
+            this.canvasContainer.classList.remove('crt-disabled');
+            this.toggleCRTBtn.querySelector('span:last-child').textContent = 'CRT ON';
+        } else {
+            this.canvasContainer.classList.add('crt-disabled');
+            this.toggleCRTBtn.querySelector('span:last-child').textContent = 'CRT OFF';
+        }
+        
+        // 保存CRT状态
+        try {
+            localStorage.setItem('shader-renderer-crt-enabled', this.crtEnabled);
+        } catch (error) {
+            console.error('保存CRT状态失败:', error);
+        }
+    }
+    
+    // 切换编辑器显隐
+    toggleEditor() {
+        this.editorVisible = !this.editorVisible;
+        
+        if (this.editorVisible) {
+            console.log('显示编辑器...');
+            
+            // 显示编辑器
+            this.editorContainer.style.display = '';
+            this.resizer.style.display = '';
+            
+            // 恢复布局比例
+            const savedLayout = localStorage.getItem('shader-renderer-layout');
+            if (savedLayout) {
+                const layout = JSON.parse(savedLayout);
+                if (layout.canvasWidth) {
+                    this.canvasContainer.style.flex = layout.canvasWidth;
+                } else {
+                    this.canvasContainer.style.flex = '50 1 0%';
+                }
+                if (layout.editorWidth) {
+                    this.editorContainer.style.flex = layout.editorWidth;
+                } else {
+                    this.editorContainer.style.flex = '50 1 0%';
+                }
+            } else {
+                this.canvasContainer.style.flex = '50 1 0%';
+                this.editorContainer.style.flex = '50 1 0%';
+            }
+            this.resizer.style.flex = '0 0 8px';
+            
+            this.toggleEditorBtn.querySelector('span:last-child').textContent = 'EDITOR';
+            
+            // 强制触发布局重排和刷新
+            // 使用多层延迟确保 CodeMirror 完全恢复
+            requestAnimationFrame(() => {
+                console.log('requestAnimationFrame: 第一次刷新');
+                this.renderer.resizeCanvas();
+                this.editor.refresh();
+                
+                // 第二次刷新
+                setTimeout(() => {
+                    console.log('setTimeout 50ms: 第二次刷新');
+                    this.editor.refresh();
+                    
+                    // 第三次刷新，确保滚动条完全恢复
+                    setTimeout(() => {
+                        console.log('setTimeout 150ms: 第三次刷新');
+                        this.editor.refresh();
+                    }, 150);
+                }, 50);
+            });
+        } else {
+            console.log('隐藏编辑器...');
+            
+            // 隐藏编辑器
+            this.editorContainer.style.display = 'none';
+            this.resizer.style.display = 'none';
+            this.canvasContainer.style.flex = '1 1 100%';
+            
+            this.toggleEditorBtn.querySelector('span:last-child').textContent = 'SHOW';
+            
+            // 调整画布大小
+            requestAnimationFrame(() => {
+                this.renderer.resizeCanvas();
+            });
+        }
+        
+        // 保存编辑器显隐状态
+        try {
+            localStorage.setItem('shader-renderer-editor-visible', this.editorVisible);
+        } catch (error) {
+            console.error('保存编辑器显隐状态失败:', error);
         }
     }
     
@@ -740,6 +856,46 @@ void main() {
             }
         } catch (error) {
             console.error('从LocalStorage加载失败:', error);
+        }
+    }
+    
+    // 加载CRT状态
+    loadCRTState() {
+        try {
+            const crtState = localStorage.getItem('shader-renderer-crt-enabled');
+            if (crtState !== null) {
+                this.crtEnabled = crtState === 'true';
+                
+                if (this.crtEnabled) {
+                    this.canvasContainer.classList.remove('crt-disabled');
+                    this.toggleCRTBtn.querySelector('span:last-child').textContent = 'CRT ON';
+                } else {
+                    this.canvasContainer.classList.add('crt-disabled');
+                    this.toggleCRTBtn.querySelector('span:last-child').textContent = 'CRT OFF';
+                }
+            }
+        } catch (error) {
+            console.error('加载CRT状态失败:', error);
+        }
+    }
+    
+    // 加载编辑器显隐状态
+    loadEditorState() {
+        try {
+            const editorState = localStorage.getItem('shader-renderer-editor-visible');
+            if (editorState !== null) {
+                this.editorVisible = editorState === 'true';
+                
+                if (!this.editorVisible) {
+                    // 隐藏编辑器
+                    this.editorContainer.style.display = 'none';
+                    this.resizer.style.display = 'none';
+                    this.canvasContainer.style.flex = '1 1 100%';
+                    this.toggleEditorBtn.querySelector('span:last-child').textContent = 'SHOW';
+                }
+            }
+        } catch (error) {
+            console.error('加载编辑器显隐状态失败:', error);
         }
     }
     
