@@ -468,10 +468,10 @@ void main() {
             // 显示对应的编辑器视图
             if (!this.isNodeView) {
                 this.editorWrapper.style.display = '';
-                this.nodeViewContainer.style.display = 'none';
+                this.nodeViewContainer.classList.add('hidden');
             } else {
                 this.editorWrapper.style.display = 'none';
-                this.nodeViewContainer.style.display = '';
+                this.nodeViewContainer.classList.remove('hidden');
             }
             
             // 使用 setValueSilently 避免触发 change 回调，因为这不是用户编辑导致的
@@ -689,14 +689,14 @@ void main() {
         
         if (this.isNodeView) {
             this.editorWrapper.style.display = 'none';
-            this.nodeViewContainer.style.display = '';
+            this.nodeViewContainer.classList.remove('hidden');
             this.toggleViewBtn.querySelector('span:last-child').textContent = 'CODE';
             
             // 重新布局节点
             this.nodeView.relayout();
         } else {
             this.editorWrapper.style.display = '';
-            this.nodeViewContainer.style.display = 'none';
+            this.nodeViewContainer.classList.add('hidden');
             this.toggleViewBtn.querySelector('span:last-child').textContent = 'NODE';
             
             // 刷新编辑器
