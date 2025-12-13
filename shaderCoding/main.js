@@ -960,15 +960,27 @@ void main() {
         const blob = new Blob([json], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         
+        // 弹出输入框让用户自定义文件名
+        const fileName = prompt('请输入导出文件名:', 'shader-project');
+        
+        if (!fileName) {
+            // 用户取消输入
+            URL.revokeObjectURL(url);
+            return;
+        }
+        
+        // 确保文件名以 .json 结尾
+        const finalFileName = fileName.endsWith('.json') ? fileName : fileName + '.json';
+        
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'shader-project.json';
+        a.download = finalFileName;
         a.click();
         
         URL.revokeObjectURL(url);
         
         this.showCompileStatus('Export Success', 'success');
-        console.log('导出项目成功');
+        console.log('导出项目成功:', finalFileName);
     }
     
     // 导入项目
