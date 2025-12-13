@@ -43,29 +43,46 @@ export class TabManager {
         
         // 创建标签页元素
         const tabElement = document.createElement('div');
-        tabElement.className = 'tab flex items-center gap-2 px-4 py-2 cursor-pointer border-r border-gray-300 select-none';
+        tabElement.className = 'tab';
         tabElement.draggable = true;
         tabElement.dataset.tabId = id;
+        tabElement.style.display = 'flex';
+        tabElement.style.alignItems = 'center';
+        tabElement.style.gap = '8px';
+        tabElement.style.userSelect = 'none';
         
         // 标签页名称
         const nameSpan = document.createElement('span');
         nameSpan.textContent = name;
-        nameSpan.className = 'text-sm font-medium';
         tabElement.appendChild(nameSpan);
         
         // 修改标记
         const modifiedSpan = document.createElement('span');
-        modifiedSpan.className = 'modified-indicator text-xs hidden';
+        modifiedSpan.className = 'modified-indicator';
         modifiedSpan.textContent = '●';
+        modifiedSpan.style.display = 'none';
+        modifiedSpan.style.fontSize = '12px';
         tabElement.appendChild(modifiedSpan);
         
         // 关闭按钮
         const closeBtn = document.createElement('button');
-        closeBtn.className = 'close-btn text-gray-500 hover:text-red-500 ml-2';
-        closeBtn.innerHTML = '✕';
+        closeBtn.className = 'close-btn';
+        closeBtn.innerHTML = '×';
+        closeBtn.style.background = 'none';
+        closeBtn.style.border = 'none';
+        closeBtn.style.cursor = 'pointer';
+        closeBtn.style.fontSize = '18px';
+        closeBtn.style.padding = '0';
+        closeBtn.style.color = 'var(--retro-text-dim)';
         closeBtn.onclick = (e) => {
             e.stopPropagation();
             this.closeTab(id);
+        };
+        closeBtn.onmouseover = () => {
+            closeBtn.style.color = 'var(--retro-red)';
+        };
+        closeBtn.onmouseout = () => {
+            closeBtn.style.color = 'var(--retro-text-dim)';
         };
         tabElement.appendChild(closeBtn);
         
@@ -87,7 +104,7 @@ export class TabManager {
         
         tabElement.addEventListener('dragenter', (e) => {
             if (this.draggedTab && this.draggedTab !== id) {
-                tabElement.style.borderLeft = '2px solid #3b82f6';
+                tabElement.style.borderLeft = '3px solid var(--retro-blue)';
             }
         });
         
@@ -207,11 +224,8 @@ export class TabManager {
         // 更新修改标记显示
         const modifiedIndicator = tab.element.querySelector('.modified-indicator');
         if (modifiedIndicator) {
-            if (modified) {
-                modifiedIndicator.classList.remove('hidden');
-            } else {
-                modifiedIndicator.classList.add('hidden');
-            }
+            modifiedIndicator.style.display = modified ? 'inline' : 'none';
+            modifiedIndicator.style.color = 'var(--retro-yellow)';
         }
     }
     

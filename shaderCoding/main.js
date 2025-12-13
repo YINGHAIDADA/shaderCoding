@@ -224,10 +224,10 @@ class ShaderApp {
                 leftPercentage = Math.max(20, Math.min(80, leftPercentage));
                 const rightPercentage = 100 - leftPercentage;
                 
-                // 使用flex比例，分隔条固定4px
-                this.canvasContainer.style.flex = `${leftPercentage} 1 0%`;
-                this.editorContainer.style.flex = `${rightPercentage} 1 0%`;
-                this.resizer.style.flex = `0 0 4px`;
+            // 使用flex比例，分隔条固定8px
+            this.canvasContainer.style.flex = `${leftPercentage} 1 0%`;
+            this.editorContainer.style.flex = `${rightPercentage} 1 0%`;
+            this.resizer.style.flex = `0 0 8px`;
                 
                 // 调整画布大小和编辑器
                 this.renderer.resizeCanvas();
@@ -532,10 +532,10 @@ void main() {
         const result = this.renderer.setShader(buffer.code, bufferId);
         
         if (result.success) {
-            this.showCompileStatus('编译成功', 'success');
+            this.showCompileStatus('Compiled Successfully', 'success');
             this.tabManager.setTabModified(bufferId, false);
         } else {
-            this.showCompileStatus('编译失败: ' + result.error, 'error');
+            this.showCompileStatus('Compile Error: ' + result.error, 'error');
             
             // 显示错误
             const errors = this.editor.showShaderError(result.error);
@@ -551,9 +551,9 @@ void main() {
         statusDiv.textContent = message;
         
         if (type === 'success') {
-            statusDiv.className = 'px-4 py-2 rounded-lg text-sm bg-green-100 text-green-800';
+            statusDiv.className = 'success';
         } else {
-            statusDiv.className = 'px-4 py-2 rounded-lg text-sm bg-red-100 text-red-800';
+            statusDiv.className = 'error';
         }
         
         this.compileStatus.classList.remove('hidden');
@@ -584,25 +584,13 @@ void main() {
     
     // 更新播放按钮状态
     updatePlayButtons() {
+        // 简化：不需要改变按钮样式，复古风格已经定义好了
         if (this.renderer.isRunning) {
-            this.playBtn.classList.remove('bg-green-500', 'hover:bg-green-600');
-            this.playBtn.classList.add('bg-gray-400');
-            
             if (this.renderer.isPaused) {
-                this.pauseBtn.classList.remove('bg-gray-400');
-                this.pauseBtn.classList.add('bg-yellow-500', 'hover:bg-yellow-600');
                 this.pauseBtn.querySelector('span:last-child').textContent = '继续';
             } else {
-                this.pauseBtn.classList.remove('bg-gray-400');
-                this.pauseBtn.classList.add('bg-yellow-500', 'hover:bg-yellow-600');
-                this.pauseBtn.querySelector('span:last-child').textContent = '暂停';
+                this.pauseBtn.querySelector('span:last-child').textContent = 'PAUSE';
             }
-        } else {
-            this.playBtn.classList.remove('bg-gray-400');
-            this.playBtn.classList.add('bg-green-500', 'hover:bg-green-600');
-            
-            this.pauseBtn.classList.remove('bg-yellow-500', 'hover:bg-yellow-600');
-            this.pauseBtn.classList.add('bg-gray-400');
         }
     }
     
@@ -617,7 +605,7 @@ void main() {
             this.canvasContainer.style.flex = '50 1 0%';
             this.editorContainer.style.flex = '50 1 0%';
             // 确保分隔条固定宽度
-            this.resizer.style.flex = '0 0 4px';
+            this.resizer.style.flex = '0 0 8px';
             
             // 恢复之前关闭的标签页
             try {
@@ -657,14 +645,14 @@ void main() {
         if (this.isNodeView) {
             this.editorWrapper.style.display = 'none';
             this.nodeViewContainer.style.display = '';
-            this.toggleViewBtn.querySelector('span:last-child').textContent = '代码模式';
+            this.toggleViewBtn.querySelector('span:last-child').textContent = 'CodeEditor';
             
             // 重新布局节点
             this.nodeView.relayout();
         } else {
             this.editorWrapper.style.display = '';
             this.nodeViewContainer.style.display = 'none';
-            this.toggleViewBtn.querySelector('span:last-child').textContent = '节点模式';
+            this.toggleViewBtn.querySelector('span:last-child').textContent = 'NodeEditor';
             
             // 刷新编辑器
             this.editor.refresh();
@@ -700,10 +688,10 @@ void main() {
         
         try {
             localStorage.setItem('shader-renderer-project', JSON.stringify(data));
-            this.showCompileStatus('保存成功', 'success');
+            this.showCompileStatus('Saved Success', 'success');
             console.log('保存到LocalStorage成功');
         } catch (error) {
-            this.showCompileStatus('保存失败: ' + error.message, 'error');
+            this.showCompileStatus('Save Failed: ' + error.message, 'error');
             console.error('保存到LocalStorage失败:', error);
         }
     }
@@ -798,7 +786,7 @@ void main() {
         
         URL.revokeObjectURL(url);
         
-        this.showCompileStatus('导出成功', 'success');
+        this.showCompileStatus('Export Success', 'success');
         console.log('导出项目成功');
     }
     
@@ -829,10 +817,10 @@ void main() {
                     this.tabManager.switchTab(firstBuffer.id);
                 }
                 
-                this.showCompileStatus('导入成功', 'success');
+                this.showCompileStatus('Import Success', 'success');
                 console.log('导入项目成功');
             } catch (error) {
-                this.showCompileStatus('导入失败: ' + error.message, 'error');
+                this.showCompileStatus('Import Failed: ' + error.message, 'error');
                 console.error('导入项目失败:', error);
             }
         };

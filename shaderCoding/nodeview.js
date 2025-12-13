@@ -49,28 +49,33 @@ export class NodeView {
         
         // 创建节点元素
         const nodeElement = document.createElement('div');
-        nodeElement.className = 'node absolute bg-white rounded-lg shadow-lg p-4 cursor-move border-2 border-gray-300';
+        nodeElement.className = 'node';
         nodeElement.style.left = position.x + 'px';
         nodeElement.style.top = position.y + 'px';
-        nodeElement.style.width = '150px';
+        nodeElement.style.width = '180px';
+        nodeElement.style.userSelect = 'none';
         nodeElement.dataset.nodeId = id;
         
         // 节点标题
         const title = document.createElement('div');
-        title.className = 'text-sm font-bold text-gray-800 mb-2';
+        title.style.fontWeight = 'bold';
+        title.style.marginBottom = '8px';
+        title.style.color = 'var(--retro-text)';
+        title.style.textTransform = 'uppercase';
         title.textContent = name;
         nodeElement.appendChild(title);
         
         // 依赖列表
         if (dependencies.length > 0) {
             const depList = document.createElement('div');
-            depList.className = 'text-xs text-gray-600';
-            depList.innerHTML = '<div class="font-semibold mb-1">依赖:</div>';
+            depList.style.fontSize = '8px';
+            depList.style.color = 'var(--retro-text-dim)';
+            depList.innerHTML = '<div style="margin-bottom: 4px;">DEPS:</div>';
             
             dependencies.forEach(dep => {
                 const depItem = document.createElement('div');
-                depItem.className = 'ml-2';
-                depItem.textContent = '• ' + dep;
+                depItem.style.marginLeft = '8px';
+                depItem.textContent = '> ' + dep;
                 depList.appendChild(depItem);
             });
             
@@ -79,14 +84,32 @@ export class NodeView {
         
         // 输入端口
         const inputPort = document.createElement('div');
-        inputPort.className = 'absolute w-3 h-3 bg-blue-500 rounded-full -left-1.5 top-1/2 transform -translate-y-1/2';
-        inputPort.title = '输入';
+        inputPort.style.position = 'absolute';
+        inputPort.style.width = '12px';
+        inputPort.style.height = '12px';
+        inputPort.style.background = 'var(--retro-blue)';
+        inputPort.style.borderRadius = '50%';
+        inputPort.style.left = '-6px';
+        inputPort.style.top = '50%';
+        inputPort.style.transform = 'translateY(-50%)';
+        inputPort.style.border = '2px solid var(--retro-border-dark)';
+        inputPort.style.boxShadow = '0 2px 4px rgba(0,0,0,0.3)';
+        inputPort.title = 'INPUT';
         nodeElement.appendChild(inputPort);
         
         // 输出端口
         const outputPort = document.createElement('div');
-        outputPort.className = 'absolute w-3 h-3 bg-green-500 rounded-full -right-1.5 top-1/2 transform -translate-y-1/2';
-        outputPort.title = '输出';
+        outputPort.style.position = 'absolute';
+        outputPort.style.width = '12px';
+        outputPort.style.height = '12px';
+        outputPort.style.background = 'var(--retro-green)';
+        outputPort.style.borderRadius = '50%';
+        outputPort.style.right = '-6px';
+        outputPort.style.top = '50%';
+        outputPort.style.transform = 'translateY(-50%)';
+        outputPort.style.border = '2px solid var(--retro-border-dark)';
+        outputPort.style.boxShadow = '0 2px 4px rgba(0,0,0,0.3)';
+        outputPort.title = 'OUTPUT';
         nodeElement.appendChild(outputPort);
         
         // 点击事件

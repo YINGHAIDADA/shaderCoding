@@ -10,6 +10,11 @@
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     
+    <!-- 像素字体 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+    
     <!-- CodeMirror CSS -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/monokai.min.css">
@@ -19,6 +24,26 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
     
     <style>
+        /* ===== 复古拟物风格样式 ===== */
+        
+        :root {
+            --retro-bg: #2a2438;
+            --retro-panel: #3d3654;
+            --retro-panel-light: #4a4360;
+            --retro-border-dark: #1a1625;
+            --retro-border-light: #5a526e;
+            --retro-text: #e0dde8;
+            --retro-text-dim: #a69eb5;
+            --retro-green: #4ecca3;
+            --retro-blue: #4e9fca;
+            --retro-yellow: #cabd4e;
+            --retro-red: #ca4e4e;
+            --retro-purple: #9b4eca;
+            --retro-orange: #ca8c4e;
+            --pixel-font: 'Press Start 2P', cursive;
+            --mono-font: 'VT323', monospace;
+        }
+        
         * {
             margin: 0;
             padding: 0;
@@ -26,98 +51,560 @@
         }
         
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            font-family: var(--pixel-font);
             overflow: hidden;
+            background: var(--retro-bg);
+            color: var(--retro-text);
+            image-rendering: pixelated;
+            image-rendering: -moz-crisp-edges;
+            image-rendering: crisp-edges;
         }
         
+        /* ===== CodeMirror 复古主题 ===== */
         .CodeMirror {
             height: 100%;
-            font-size: 14px;
-            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+            font-size: 16px;
+            font-family: var(--mono-font);
+            background: var(--retro-panel) !important;
+            color: var(--retro-text) !important;
+            border: 3px solid var(--retro-border-dark);
+            box-shadow: 
+                inset 3px 3px 0 var(--retro-border-dark),
+                inset -3px -3px 0 var(--retro-border-light);
+        }
+        
+        .CodeMirror-gutters {
+            background: var(--retro-panel-light) !important;
+            border-right: 2px solid var(--retro-border-dark) !important;
+        }
+        
+        .CodeMirror-linenumber {
+            color: var(--retro-text-dim) !important;
         }
         
         .error-line {
-            background-color: rgba(255, 0, 0, 0.2);
+            background-color: rgba(202, 78, 78, 0.3) !important;
         }
         
-        .resizer {
-            cursor: col-resize;
-            background-color: #e5e7eb;
-            transition: background-color 0.2s;
+        /* ===== 拟物按钮样式 ===== */
+        .retro-btn {
+            font-family: var(--pixel-font);
+            font-size: 10px;
+            padding: 10px 16px;
+            border: none;
+            cursor: pointer;
+            position: relative;
+            transition: all 0.1s;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            image-rendering: pixelated;
         }
         
-        .resizer:hover {
-            background-color: #9ca3af;
+        .retro-btn::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            border: 3px solid;
+            pointer-events: none;
         }
         
+        .retro-btn:active {
+            transform: translate(2px, 2px);
+        }
+        
+        /* 绿色按钮（播放） */
+        .retro-btn-green {
+            background: linear-gradient(180deg, #5fdc9a 0%, var(--retro-green) 50%, #3daa7a 100%);
+            color: #1a4d35;
+            box-shadow: 
+                0 4px 0 #2d8a5f,
+                0 6px 8px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.3);
+        }
+        
+        .retro-btn-green::before {
+            border-color: #2d8a5f #2d8a5f #1a5d3a #1a5d3a;
+        }
+        
+        .retro-btn-green:hover {
+            background: linear-gradient(180deg, #6ff0ae 0%, #5fdc9a 50%, #4ecca3 100%);
+        }
+        
+        .retro-btn-green:active {
+            box-shadow: 
+                0 2px 0 #2d8a5f,
+                0 3px 4px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.3);
+        }
+        
+        /* 黄色按钮（暂停） */
+        .retro-btn-yellow {
+            background: linear-gradient(180deg, #ddd15e 0%, var(--retro-yellow) 50%, #aa9a3d 100%);
+            color: #4d461a;
+            box-shadow: 
+                0 4px 0 #8a7a2d,
+                0 6px 8px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.3);
+        }
+        
+        .retro-btn-yellow::before {
+            border-color: #8a7a2d #8a7a2d #5d4d1a #5d4d1a;
+        }
+        
+        .retro-btn-yellow:hover {
+            background: linear-gradient(180deg, #ede76e 0%, #ddd15e 50%, #cabd4e 100%);
+        }
+        
+        /* 红色按钮（停止） */
+        .retro-btn-red {
+            background: linear-gradient(180deg, #dc5f5f 0%, var(--retro-red) 50%, #aa3d3d 100%);
+            color: #4d1a1a;
+            box-shadow: 
+                0 4px 0 #8a2d2d,
+                0 6px 8px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.3);
+        }
+        
+        .retro-btn-red::before {
+            border-color: #8a2d2d #8a2d2d #5d1a1a #5d1a1a;
+        }
+        
+        .retro-btn-red:hover {
+            background: linear-gradient(180deg, #f06f6f 0%, #dc5f5f 50%, #ca4e4e 100%);
+        }
+        
+        /* 蓝色按钮（编译） */
+        .retro-btn-blue {
+            background: linear-gradient(180deg, #5fafdc 0%, var(--retro-blue) 50%, #3d7eaa 100%);
+            color: #1a354d;
+            box-shadow: 
+                0 4px 0 #2d698a,
+                0 6px 8px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.3);
+        }
+        
+        .retro-btn-blue::before {
+            border-color: #2d698a #2d698a #1a425d #1a425d;
+        }
+        
+        .retro-btn-blue:hover {
+            background: linear-gradient(180deg, #6fbff0 0%, #5fafdc 50%, #4e9fca 100%);
+        }
+        
+        /* 紫色按钮（新建） */
+        .retro-btn-purple {
+            background: linear-gradient(180deg, #ab5fdc 0%, var(--retro-purple) 50%, #7a3daa 100%);
+            color: #351a4d;
+            box-shadow: 
+                0 4px 0 #692d8a,
+                0 6px 8px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.3);
+        }
+        
+        .retro-btn-purple::before {
+            border-color: #692d8a #692d8a #421a5d #421a5d;
+        }
+        
+        .retro-btn-purple:hover {
+            background: linear-gradient(180deg, #bb6ff0 0%, #ab5fdc 50%, #9b4eca 100%);
+        }
+        
+        /* 橙色按钮（切换） */
+        .retro-btn-orange {
+            background: linear-gradient(180deg, #dc9c5f 0%, var(--retro-orange) 50%, #aa7a3d 100%);
+            color: #4d351a;
+            box-shadow: 
+                0 4px 0 #8a692d,
+                0 6px 8px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.3);
+        }
+        
+        .retro-btn-orange::before {
+            border-color: #8a692d #8a692d #5d421a #5d421a;
+        }
+        
+        .retro-btn-orange:hover {
+            background: linear-gradient(180deg, #f0ac6f 0%, #dc9c5f 50%, #ca8c4e 100%);
+        }
+        
+        /* 灰色按钮（通用） */
+        .retro-btn-gray {
+            background: linear-gradient(180deg, #6e6880 0%, #5a526e 50%, #3d3654 100%);
+            color: var(--retro-text);
+            box-shadow: 
+                0 4px 0 #2d2840,
+                0 6px 8px rgba(0,0,0,0.4),
+                inset 0 1px 0 rgba(255,255,255,0.2);
+        }
+        
+        .retro-btn-gray::before {
+            border-color: #2d2840 #2d2840 #1a1625 #1a1625;
+        }
+        
+        .retro-btn-gray:hover {
+            background: linear-gradient(180deg, #7e7690 0%, #6e6880 50%, #5a526e 100%);
+        }
+        
+        /* 按钮图标 */
+        .retro-btn-icon {
+            display: inline-block;
+            font-style: normal;
+            margin-right: 6px;
+            font-size: 12px;
+        }
+        
+        /* ===== 拟物面板 ===== */
+        .retro-panel {
+            background: var(--retro-panel);
+            border: 4px solid;
+            border-color: var(--retro-border-light) var(--retro-border-dark) var(--retro-border-dark) var(--retro-border-light);
+            box-shadow: 
+                inset 2px 2px 0 var(--retro-panel-light),
+                inset -2px -2px 0 var(--retro-border-dark),
+                0 4px 12px rgba(0,0,0,0.5);
+        }
+        
+        .retro-panel-inset {
+            background: var(--retro-bg);
+            border: 3px solid;
+            border-color: var(--retro-border-dark) var(--retro-border-light) var(--retro-border-light) var(--retro-border-dark);
+            box-shadow: 
+                inset 2px 2px 4px rgba(0,0,0,0.5),
+                inset -1px -1px 0 var(--retro-panel-light);
+        }
+        
+        /* ===== 顶部工具栏 ===== */
+        #toolbar {
+            background: var(--retro-panel);
+            border-bottom: 4px solid var(--retro-border-dark);
+            padding: 12px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.4);
+        }
+        
+        /* ===== 分隔符 ===== */
+        .retro-divider {
+            width: 2px;
+            height: 32px;
+            background: var(--retro-border-dark);
+            margin: 0 8px;
+            box-shadow: 1px 0 0 var(--retro-border-light);
+        }
+        
+        /* ===== 下拉选择框 ===== */
+        .retro-select {
+            font-family: var(--pixel-font);
+            font-size: 9px;
+            padding: 8px 12px;
+            background: var(--retro-panel-light);
+            color: var(--retro-text);
+            border: 3px solid;
+            border-color: var(--retro-border-dark) var(--retro-border-light) var(--retro-border-light) var(--retro-border-dark);
+            cursor: pointer;
+            box-shadow: inset 1px 1px 3px rgba(0,0,0,0.3);
+        }
+        
+        .retro-select:hover {
+            background: var(--retro-panel);
+        }
+        
+        .retro-select:focus {
+            outline: 2px solid var(--retro-blue);
+            outline-offset: 2px;
+        }
+        
+        /* ===== 复选框 ===== */
+        .retro-checkbox {
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            background: var(--retro-bg);
+            border: 3px solid;
+            border-color: var(--retro-border-dark) var(--retro-border-light) var(--retro-border-light) var(--retro-border-dark);
+            cursor: pointer;
+            position: relative;
+            box-shadow: inset 1px 1px 3px rgba(0,0,0,0.5);
+        }
+        
+        .retro-checkbox:checked::after {
+            content: '✓';
+            position: absolute;
+            top: -2px;
+            left: 2px;
+            color: var(--retro-green);
+            font-size: 14px;
+            font-weight: bold;
+        }
+        
+        /* ===== 标签 ===== */
+        .retro-label {
+            font-family: var(--pixel-font);
+            font-size: 9px;
+            color: var(--retro-text);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        
+        /* ===== 标签页 ===== */
         .tab {
-            transition: all 0.2s;
+            font-family: var(--pixel-font);
+            font-size: 9px;
+            padding: 10px 16px;
+            background: var(--retro-panel);
+            color: var(--retro-text-dim);
+            border: 3px solid;
+            border-bottom: none;
+            border-color: var(--retro-border-light) var(--retro-border-dark) transparent var(--retro-border-light);
+            cursor: pointer;
+            position: relative;
+            transition: all 0.1s;
+            text-transform: uppercase;
+            margin-right: 2px;
         }
         
         .tab:hover {
-            background-color: #f3f4f6;
+            background: var(--retro-panel-light);
+            color: var(--retro-text);
         }
         
         .tab.active {
-            background-color: #3b82f6;
-            color: white;
+            background: var(--retro-bg);
+            color: var(--retro-green);
+            border-color: var(--retro-border-light) var(--retro-border-dark) var(--retro-bg) var(--retro-border-light);
+            z-index: 10;
         }
         
-        .node {
-            transition: all 0.2s;
+        .tab.active::after {
+            content: '';
+            position: absolute;
+            bottom: -3px;
+            left: 0;
+            right: 0;
+            height: 3px;
+            background: var(--retro-bg);
         }
         
-        .node:hover {
-            transform: scale(1.05);
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+        /* ===== 分隔条 ===== */
+        .resizer {
+            cursor: col-resize;
+            background: linear-gradient(90deg, 
+                var(--retro-border-dark) 0%, 
+                var(--retro-panel) 25%, 
+                var(--retro-panel-light) 50%, 
+                var(--retro-panel) 75%, 
+                var(--retro-border-dark) 100%);
+            position: relative;
         }
         
-        .node.selected {
-            border-color: #3b82f6;
-            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3);
+        .resizer::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 2px;
+            height: 40px;
+            background: var(--retro-border-dark);
+            box-shadow: 
+                1px 0 0 var(--retro-border-light),
+                0 -2px 0 var(--retro-border-dark),
+                1px -2px 0 var(--retro-border-light),
+                0 2px 0 var(--retro-border-dark),
+                1px 2px 0 var(--retro-border-light);
+        }
+        
+        .resizer:hover {
+            background: linear-gradient(90deg, 
+                var(--retro-border-dark) 0%, 
+                var(--retro-panel-light) 25%, 
+                var(--retro-blue) 50%, 
+                var(--retro-panel-light) 75%, 
+                var(--retro-border-dark) 100%);
+        }
+        
+        /* ===== 画布容器（CRT效果） ===== */
+        #canvasContainer {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #0a0a0a;
+            position: relative;
+        }
+        
+        #canvasContainer::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: 
+                repeating-linear-gradient(
+                    0deg,
+                    rgba(0, 0, 0, 0.15),
+                    rgba(0, 0, 0, 0.15) 1px,
+                    transparent 1px,
+                    transparent 2px
+                );
+            pointer-events: none;
+            z-index: 100;
+        }
+        
+        #canvasContainer::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: radial-gradient(ellipse at center, 
+                transparent 0%, 
+                rgba(0, 0, 0, 0.3) 100%);
+            pointer-events: none;
+            z-index: 101;
         }
         
         canvas {
             display: block;
             margin: auto;
+            box-shadow: 
+                0 0 20px rgba(78, 204, 163, 0.3),
+                0 0 40px rgba(78, 204, 163, 0.2),
+                inset 0 0 60px rgba(0, 0, 0, 0.5);
+            border: 4px solid var(--retro-border-dark);
         }
         
-        #canvasContainer {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        
+        /* ===== 信息叠加层（像素风格） ===== */
         .info-overlay {
             position: absolute;
-            top: 10px;
-            left: 10px;
-            background-color: rgba(0, 0, 0, 0.7);
-            color: white;
-            padding: 8px 12px;
-            border-radius: 4px;
-            font-family: monospace;
-            font-size: 12px;
+            top: 12px;
+            left: 12px;
+            background: rgba(42, 36, 56, 0.95);
+            color: var(--retro-green);
+            padding: 12px 16px;
+            border: 3px solid var(--retro-border-dark);
+            box-shadow: 
+                0 4px 8px rgba(0,0,0,0.5),
+                inset 0 0 0 1px var(--retro-border-light);
+            font-family: var(--mono-font);
+            font-size: 18px;
             pointer-events: none;
-            z-index: 10;
+            z-index: 102;
+            letter-spacing: 2px;
+            line-height: 1.6;
         }
         
+        .info-overlay div {
+            text-shadow: 0 0 5px currentColor;
+        }
+        
+        /* ===== 错误叠加层 ===== */
         .error-overlay {
             position: absolute;
-            bottom: 10px;
-            left: 10px;
-            right: 10px;
-            background-color: rgba(220, 38, 38, 0.95);
-            color: white;
-            padding: 12px;
-            border-radius: 4px;
-            font-family: monospace;
-            font-size: 12px;
+            bottom: 12px;
+            left: 12px;
+            right: 12px;
+            background: rgba(202, 78, 78, 0.95);
+            color: #fff;
+            padding: 16px;
+            border: 3px solid #8a2d2d;
+            box-shadow: 
+                0 4px 12px rgba(0,0,0,0.6),
+                inset 0 0 0 1px rgba(255,255,255,0.2);
+            font-family: var(--mono-font);
+            font-size: 16px;
             max-height: 200px;
             overflow-y: auto;
-            z-index: 10;
+            z-index: 102;
+            animation: blink-border 1s infinite;
         }
         
+        @keyframes blink-border {
+            0%, 50%, 100% { border-color: #8a2d2d; }
+            25%, 75% { border-color: #ca4e4e; }
+        }
+        
+        /* ===== 编译状态 ===== */
+        #compileStatus {
+            font-family: var(--pixel-font);
+            font-size: 9px;
+        }
+        
+        #compileStatus > div {
+            border: 3px solid;
+            padding: 10px 16px;
+            text-align: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+        
+        #compileStatus .success {
+            background: var(--retro-green);
+            color: #1a4d35;
+            border-color: #2d8a5f;
+        }
+        
+        #compileStatus .error {
+            background: var(--retro-red);
+            color: #fff;
+            border-color: #8a2d2d;
+        }
+        
+        /* ===== 节点视图 ===== */
+        .node {
+            font-family: var(--pixel-font);
+            font-size: 9px;
+            background: var(--retro-panel);
+            border: 4px solid;
+            border-color: var(--retro-border-light) var(--retro-border-dark) var(--retro-border-dark) var(--retro-border-light);
+            padding: 16px;
+            transition: all 0.1s;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.4);
+            color: var(--retro-text);
+        }
+        
+        .node:hover {
+            transform: translate(-2px, -2px);
+            box-shadow: 
+                0 6px 12px rgba(0,0,0,0.5),
+                2px 2px 0 var(--retro-blue);
+        }
+        
+        .node.selected {
+            border-color: var(--retro-green);
+            box-shadow: 
+                0 0 0 3px var(--retro-bg),
+                0 0 0 6px var(--retro-green),
+                0 6px 12px rgba(0,0,0,0.5);
+        }
+        
+        /* ===== 滚动条 ===== */
+        ::-webkit-scrollbar {
+            width: 16px;
+            height: 16px;
+        }
+        
+        ::-webkit-scrollbar-track {
+            background: var(--retro-bg);
+            border: 2px solid var(--retro-border-dark);
+        }
+        
+        ::-webkit-scrollbar-thumb {
+            background: var(--retro-panel);
+            border: 2px solid;
+            border-color: var(--retro-border-light) var(--retro-border-dark) var(--retro-border-dark) var(--retro-border-light);
+        }
+        
+        ::-webkit-scrollbar-thumb:hover {
+            background: var(--retro-panel-light);
+        }
+        
+        ::-webkit-scrollbar-corner {
+            background: var(--retro-bg);
+        }
+        
+        /* ===== 响应式 ===== */
         @media (max-width: 768px) {
             .main-container {
                 flex-direction: column !important;
@@ -128,104 +615,118 @@
                 height: 4px !important;
                 width: 100% !important;
             }
+            
+            .retro-btn {
+                font-size: 8px;
+                padding: 8px 12px;
+            }
+            
+            .retro-label {
+                font-size: 8px;
+            }
+        }
+        
+        /* ===== 隐藏类 ===== */
+        .hidden {
+            display: none !important;
         }
     </style>
 </head>
-<body class="bg-gray-100">
+<body>
     <!-- 顶部工具栏 -->
-    <div id="toolbar" class="bg-white shadow-md px-4 py-3 flex items-center justify-between flex-wrap gap-2">
+    <div id="toolbar" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
         <!-- 左侧控制按钮 -->
-        <div class="flex items-center gap-2 flex-wrap">
-            <button id="playBtn" class="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg transition flex items-center gap-2">
-                <span>▶</span>
-                <span>播放</span>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <button id="playBtn" class="retro-btn retro-btn-green">
+                <span class="retro-btn-icon">▶</span>
+                <span>PLAY</span>
             </button>
-            <button id="pauseBtn" class="px-4 py-2 bg-yellow-500 hover:bg-yellow-600 text-white rounded-lg transition flex items-center gap-2">
-                <span>⏸</span>
-                <span>暂停</span>
+            <button id="pauseBtn" class="retro-btn retro-btn-yellow">
+                <span class="retro-btn-icon">‖</span>
+                <span>PAUSE</span>
             </button>
-            <button id="stopBtn" class="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg transition flex items-center gap-2">
-                <span>⏹</span>
-                <span>停止</span>
+            <button id="stopBtn" class="retro-btn retro-btn-red">
+                <span class="retro-btn-icon">■</span>
+                <span>STOP</span>
             </button>
             
-            <div class="w-px h-8 bg-gray-300 mx-2"></div>
+            <div class="retro-divider"></div>
             
-            <label class="flex items-center gap-2">
-                <span class="text-sm text-gray-700">画布比例:</span>
-                <select id="aspectRatioSelect" class="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white cursor-pointer hover:border-blue-500 transition">
-                    <option value="16:9">16:9 (宽屏)</option>
-                    <option value="1:1">1:1 (正方形)</option>
-                    <option value="4:3">4:3 (标准)</option>
-                    <option value="21:9">21:9 (超宽)</option>
-                    <option value="9:16">9:16 (竖屏)</option>
-                    <option value="3:2">3:2 (照片)</option>
-                    <option value="2:1">2:1 (全景)</option>
+            <label style="display: flex; align-items: center; gap: 8px;">
+                <span class="retro-label">RATIO:</span>
+                <select id="aspectRatioSelect" class="retro-select">
+                    <option value="16:9">16:9</option>
+                    <option value="1:1">1:1</option>
+                    <option value="4:3">4:3</option>
+                    <option value="21:9">21:9</option>
+                    <option value="9:16">9:16</option>
+                    <option value="3:2">3:2</option>
+                    <option value="2:1">2:1</option>
                 </select>
             </label>
             
-            <div class="w-px h-8 bg-gray-300 mx-2"></div>
+            <div class="retro-divider"></div>
             
-            <button id="compileBtn" class="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition flex items-center gap-2">
-                <span>🔨</span>
-                <span>编译</span>
+            <button id="compileBtn" class="retro-btn retro-btn-blue">
+                <span class="retro-btn-icon">⚙</span>
+                <span>COMPILE</span>
             </button>
             
-            <label class="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" id="autoCompile" class="w-4 h-4" checked>
-                <span class="text-sm text-gray-700">自动编译</span>
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" id="autoCompile" class="retro-checkbox" checked>
+                <span class="retro-label">AUTO</span>
             </label>
         </div>
         
         <!-- 右侧功能按钮 -->
-        <div class="flex items-center gap-2 flex-wrap">
-            <button id="newBufferBtn" class="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg transition flex items-center gap-2">
-                <span>➕</span>
-                <span>新建缓存</span>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <button id="newBufferBtn" class="retro-btn retro-btn-purple">
+                <span class="retro-btn-icon">+</span>
+                <span>NEW BUF</span>
             </button>
             
-            <button id="toggleViewBtn" class="px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white rounded-lg transition flex items-center gap-2">
-                <span>🔄</span>
-                <span>节点模式</span>
+            <button id="toggleViewBtn" class="retro-btn retro-btn-orange">
+                <span class="retro-btn-icon">↻</span>
+                <span>NODE</span>
             </button>
             
-            <div class="w-px h-8 bg-gray-300 mx-2"></div>
+            <div class="retro-divider"></div>
             
-            <button id="saveBtn" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition flex items-center gap-2">
-                <span>💾</span>
-                <span>保存</span>
+            <button id="saveBtn" class="retro-btn retro-btn-gray">
+                <span class="retro-btn-icon">💾</span>
+                <span>SAVE</span>
             </button>
             
-            <button id="exportBtn" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition flex items-center gap-2">
-                <span>📤</span>
-                <span>导出</span>
+            <button id="exportBtn" class="retro-btn retro-btn-gray">
+                <span class="retro-btn-icon">↗</span>
+                <span>EXPORT</span>
             </button>
             
-            <button id="importBtn" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition flex items-center gap-2">
-                <span>📥</span>
-                <span>导入</span>
+            <button id="importBtn" class="retro-btn retro-btn-gray">
+                <span class="retro-btn-icon">↙</span>
+                <span>IMPORT</span>
             </button>
             <input type="file" id="importFile" accept=".json" class="hidden">
         </div>
         
         <!-- 编译状态提示 -->
-        <div id="compileStatus" class="w-full mt-2 hidden">
-            <div class="px-4 py-2 rounded-lg text-sm"></div>
+        <div id="compileStatus" class="hidden" style="width: 100%; margin-top: 8px;">
+            <div></div>
         </div>
     </div>
     
     <!-- 主容器 -->
-    <div class="main-container flex" style="height: calc(100vh - 80px);">
+    <div class="main-container" style="display: flex; height: calc(100vh - 80px);">
         <!-- 左侧渲染画布区域 -->
-        <div id="canvasContainer" class="relative bg-black" style="flex: 50 1 0%;">
+        <div id="canvasContainer" class="retro-panel-inset" style="flex: 50 1 0%; position: relative;">
             <canvas id="glCanvas"></canvas>
             
             <!-- 信息叠加层 -->
             <div id="infoOverlay" class="info-overlay">
                 <div>FPS: <span id="fpsDisplay">0</span></div>
-                <div>时间: <span id="timeDisplay">0.00</span>s</div>
-                <div>帧数: <span id="frameDisplay">0</span></div>
-                <div>分辨率: <span id="resolutionDisplay">0x0</span></div>
+                <div>TIME: <span id="timeDisplay">0.00</span>s</div>
+                <div>FRAME: <span id="frameDisplay">0</span></div>
+                <div>RES: <span id="resolutionDisplay">0x0</span></div>
             </div>
             
             <!-- 错误叠加层 -->
@@ -233,26 +734,26 @@
         </div>
         
         <!-- 分隔条 -->
-        <div id="resizer" class="resizer" style="flex: 0 0 4px;"></div>
+        <div id="resizer" class="resizer" style="flex: 0 0 8px;"></div>
         
         <!-- 右侧编辑器区域 -->
-        <div id="editorContainer" class="bg-white flex flex-col" style="flex: 50 1 0%;">
+        <div id="editorContainer" class="retro-panel" style="flex: 50 1 0%; display: flex; flex-direction: column;">
             <!-- 标签页容器 -->
-            <div id="tabsContainer" class="flex items-center bg-gray-200 overflow-x-auto border-b border-gray-300">
+            <div id="tabsContainer" style="display: flex; align-items: center; background: var(--retro-bg); overflow-x: auto; border-bottom: 3px solid var(--retro-border-dark); padding: 4px 4px 0 4px;">
                 <!-- 标签页将动态添加 -->
             </div>
             
             <!-- 编辑器容器 -->
-            <div id="editorWrapper" class="flex-1 overflow-hidden">
+            <div id="editorWrapper" style="flex: 1; overflow: hidden;">
                 <!-- CodeMirror编辑器将在这里初始化 -->
             </div>
             
             <!-- 节点视图容器（默认隐藏） -->
-            <div id="nodeViewContainer" class="flex-1 overflow-auto bg-gray-50 hidden relative">
-                <svg id="nodeViewSvg" class="absolute top-0 left-0 w-full h-full pointer-events-none" style="z-index: 1;">
+            <div id="nodeViewContainer" class="hidden retro-panel-inset" style="flex: 1; overflow: auto; position: relative;">
+                <svg id="nodeViewSvg" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1;">
                     <!-- 连接线将在这里绘制 -->
                 </svg>
-                <div id="nodesWrapper" class="relative p-8" style="z-index: 2;">
+                <div id="nodesWrapper" style="position: relative; padding: 32px; z-index: 2;">
                     <!-- 节点将动态添加 -->
                 </div>
             </div>
