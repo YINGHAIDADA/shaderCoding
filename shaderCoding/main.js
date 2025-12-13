@@ -56,7 +56,7 @@ class ShaderApp {
     }
     
     // 初始化应用
-    init() {
+    async init() {
         // 初始化渲染器
         this.renderer = new WebGLRenderer(this.canvas);
         this.renderer.setErrorCallback((error) => this.showError(error));
@@ -85,8 +85,8 @@ class ShaderApp {
         // 设置窗口大小监听
         this.setupWindowResize();
         
-        // 创建默认缓存
-        this.createDefaultBuffer();
+        // 创建默认缓存（异步加载）
+        await this.createDefaultBuffer();
         
         // 从LocalStorage加载
         this.loadFromStorage();
@@ -192,6 +192,7 @@ class ShaderApp {
     // 设置分隔条
     setupResizer() {
         let isResizing = false;
+        let resizeFrame = null;
         
         this.resizer.addEventListener('mousedown', (e) => {
             isResizing = true;
@@ -199,41 +200,65 @@ class ShaderApp {
             e.preventDefault();
         });
         
-        document.addEventListener('mousemove', (e) => {
+        const handleMouseMove = (e) => {
             if (!isResizing) return;
-            console.log('鼠标移动', e.clientX, e.clientY);
-            const containerRect = this.canvasContainer.parentElement.getBoundingClientRect();
-            console.log('鼠标偏移', containerRect.left, containerRect.top);
-            const offsetX = e.clientX - containerRect.left;
-            const totalWidth = containerRect.width - 4;
             
-            // 计算左侧容器的百分比
-            let leftPercentage = (offsetX / totalWidth) * 100;
+            // 使用 requestAnimationFrame 来节流，提高性能
+            if (resizeFrame) {
+                cancelAnimationFrame(resizeFrame);
+            }
             
-            // 限制拖动范围（20% - 80%）
-            leftPercentage = Math.max(20, Math.min(80, leftPercentage));
-            console.log('左侧容器百分比', leftPercentage);
-            const rightPercentage = 100 - leftPercentage;
-            
-            // 使用flex比例，分隔条固定4px
-            this.canvasContainer.style.flex = `${leftPercentage} 1 0%`;
-            this.editorContainer.style.flex = `${rightPercentage} 1 0%`;
-            this.resizer.style.flex = `0 0 4px`;
-            
-            // 调整画布大小
-            this.renderer.resizeCanvas();
-            this.editor.refresh();
-        });
+            resizeFrame = requestAnimationFrame(() => {
+                // 获取主容器的位置和尺寸
+                const mainContainer = this.canvasContainer.parentElement;
+                const containerRect = mainContainer.getBoundingClientRect();
+                
+                // 计算鼠标相对于主容器的位置
+                const offsetX = e.clientX - containerRect.left;
+                const totalWidth = containerRect.width;
+                
+                // 计算左侧容器的百分比
+                let leftPercentage = (offsetX / totalWidth) * 100;
+                
+                // 限制拖动范围（20% - 80%）
+                leftPercentage = Math.max(20, Math.min(80, leftPercentage));
+                const rightPercentage = 100 - leftPercentage;
+                
+                // 使用flex比例，分隔条固定4px
+                this.canvasContainer.style.flex = `${leftPercentage} 1 0%`;
+                this.editorContainer.style.flex = `${rightPercentage} 1 0%`;
+                this.resizer.style.flex = `0 0 4px`;
+                
+                // 调整画布大小和编辑器
+                this.renderer.resizeCanvas();
+                this.editor.refresh();
+            });
+        };
         
-        document.addEventListener('mouseup', () => {
+        const handleMouseUp = () => {
             if (isResizing) {
                 isResizing = false;
                 document.body.style.cursor = '';
                 
+                // 清理最后一个动画帧
+                if (resizeFrame) {
+                    cancelAnimationFrame(resizeFrame);
+                    resizeFrame = null;
+                }
+                
+                // 确保最终调整一次
+                setTimeout(() => {
+                    this.renderer.resizeCanvas();
+                    this.editor.refresh();
+                }, 0);
+                
                 // 保存布局偏好
                 this.saveLayoutPreference();
             }
-        });
+        };
+        
+        document.addEventListener('mousemove', handleMouseMove);
+        document.addEventListener('mouseup', handleMouseUp);
     }
     
     // 设置窗口大小监听
@@ -253,8 +278,25 @@ class ShaderApp {
     }
     
     // 创建默认缓存
-    createDefaultBuffer() {
-        const defaultShader = `precision highp float;
+    async createDefaultBuffer() {
+        try {
+            // 从本地文件加载默认着色器
+            const response = await fetch('./defalut.shader');
+            
+            if (!response.ok) {
+                throw new Error(`加载默认着色器失败: ${response.status} ${response.statusText}`);
+            }
+            
+            const defaultShader = await response.text();
+            console.log('成功从 defalut.shader 加载默认着色器');
+            
+            this.createBuffer('Main', defaultShader, []);
+            return true;
+        } catch (error) {
+            console.error('加载默认着色器失败:', error);
+            
+            // 如果加载失败，使用内置的fallback着色器
+            const fallbackShader = `precision highp float;
 
 uniform vec3 iResolution;
 uniform float iTime;
@@ -262,71 +304,23 @@ uniform int iFrame;
 uniform vec4 iMouse;
 
 void main() {
-    // 归一化坐标，并修正宽高比
+    // 归一化坐标
     vec2 uv = gl_FragCoord.xy / iResolution.xy;
     
-    // 修正宽高比，使圆形在任何比例下都是正圆
-    vec2 aspectRatio = vec2(iResolution.x / iResolution.y, 1.0);
-    vec2 correctedUV = (uv - 0.5) * aspectRatio + 0.5;
-    
-    // 创建渐变色
-    vec3 color = vec3(0.0);
-    
-    // 时间动画
-    float t = iTime * 0.5;
-    
-    // 彩虹渐变
-    color.r = 0.5 + 0.5 * sin(uv.x * 3.14159 + t);
-    color.g = 0.5 + 0.5 * sin(uv.y * 3.14159 + t + 2.0);
-    color.b = 0.5 + 0.5 * sin((uv.x + uv.y) * 3.14159 + t + 4.0);
-    
-    // 鼠标位置高亮效果
-    if (iMouse.z >= 0.0) {  // 鼠标按下时生效
-        // 将鼠标坐标转换为归一化坐标
-        vec2 mousePos = vec2(iMouse.x, iMouse.y) / iResolution.xy;
-        
-        // 修正鼠标坐标的宽高比
-        vec2 correctedMousePos = (mousePos - 0.5) * aspectRatio + 0.5;
-        
-        // 计算当前像素到鼠标位置的距离
-        float mouseDist = length(correctedUV - correctedMousePos);
-        
-        // 创建圆形高亮区域
-        float highlightRadius = 0.2;  // 高亮半径
-        float highlightFalloff = 0.1; // 衰减范围
-        
-        // 使用smoothstep创建平滑的高亮效果
-        float highlight = smoothstep(highlightRadius + highlightFalloff, 
-                                   highlightRadius, mouseDist);
-        
-        // 添加脉冲动画效果（随时间变化）
-        float pulse = 0.5 + 0.5 * sin(iTime * 3.0);
-        highlight *= pulse;
-        
-        // 高亮颜色（金色）
-        vec3 highlightColor = vec3(1.0, 0.8, 0.2);
-        
-        // 混合高亮效果
-        color = mix(color, highlightColor, highlight * 0.8);
-        
-        // 添加边缘光晕效果
-        float glow = smoothstep(highlightRadius + highlightFalloff * 2.0, 
-                              highlightRadius + highlightFalloff, mouseDist);
-        color = mix(color, vec3(1.0), glow * 0.3);
-    }
-    
-    // 添加固定的圆形图案（使用修正后的坐标）
-    vec2 center = vec2(0.5, 0.5);
-    float dist = length(correctedUV - center);
-    float circle = smoothstep(0.300, 0.298, dist);
-    
-    // 混合固定圆形
-    color = mix(color, vec3(1.0), circle * 0.5);
+    // 简单的彩虹渐变
+    vec3 color = vec3(
+        0.5 + 0.5 * sin(uv.x * 3.14159 + iTime),
+        0.5 + 0.5 * sin(uv.y * 3.14159 + iTime + 2.0),
+        0.5 + 0.5 * sin((uv.x + uv.y) * 3.14159 + iTime + 4.0)
+    );
     
     gl_FragColor = vec4(color, 1.0);
 }`;
-        
-        this.createBuffer('Main', defaultShader, []);
+            
+            console.log('使用内置的fallback着色器');
+            this.createBuffer('Main', fallbackShader, []);
+            return false;
+        }
     }
     
     // 创建缓存
@@ -851,6 +845,6 @@ void main() {
 }
 
 // 启动应用
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     window.app = new ShaderApp();
 });

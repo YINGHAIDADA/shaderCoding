@@ -3,6 +3,7 @@ export class WebGLRenderer {
     constructor(canvas) {
         this.canvas = canvas;
         this.gl = null;
+        this.isWebGL2 = false;
         this.program = null;
         this.positionLocation = -1;
         this.buffers = new Map();
@@ -40,6 +41,8 @@ export class WebGLRenderer {
                 powerPreference: 'high-performance'
             });
             
+            this.isWebGL2 = !!this.gl;
+            
             if (!this.gl) {
                 // 降级到WebGL1
                 this.gl = this.canvas.getContext('webgl', {
@@ -48,6 +51,7 @@ export class WebGLRenderer {
                     preserveDrawingBuffer: false,
                     powerPreference: 'high-performance'
                 });
+                this.isWebGL2 = false;
             }
             
             if (!this.gl) {
@@ -60,7 +64,7 @@ export class WebGLRenderer {
             // 创建全屏四边形
             this.createQuad();
             
-            console.log('WebGL初始化成功');
+            console.log('WebGL初始化成功 -', this.isWebGL2 ? 'WebGL2' : 'WebGL1');
         } catch (error) {
             console.error('WebGL初始化失败:', error);
             if (this.errorCallback) {
@@ -128,17 +132,90 @@ export class WebGLRenderer {
         const gl = this.gl;
         
         try {
-            // 默认顶点shader
-            const vertexSource = `
+            // 根据WebGL版本选择顶点shader
+            let vertexSource;
+            if (this.isWebGL2) {
+                vertexSource = `#version 300 es
+                in vec2 position;
+                void main() {
+                    gl_Position = vec4(position, 0.0, 1.0);
+                }
+                `;
+            } else {
+                vertexSource = `
                 attribute vec2 position;
                 void main() {
                     gl_Position = vec4(position, 0.0, 1.0);
                 }
-            `;
+                `;
+            }
+            
+            // 处理片段着色器：如果是WebGL2且着色器未声明版本，自动添加版本声明
+            let processedFragmentSource = fragmentSource;
+            if (this.isWebGL2) {
+                // 检查是否已经有版本声明
+                if (!fragmentSource.trim().startsWith('#version')) {
+                    console.log('为WebGL2着色器添加版本声明');
+                    
+                    // 提取precision声明（如果有的话）
+                    const precisionMatch = fragmentSource.match(/^\s*precision\s+\w+\s+float\s*;/m);
+                    let versionHeader = '#version 300 es\n';
+                    
+                    if (precisionMatch) {
+                        // 如果有precision声明，将其移到版本声明之后
+                        versionHeader += precisionMatch[0] + '\n';
+                        // 从原始代码中移除precision声明
+                        processedFragmentSource = fragmentSource.replace(precisionMatch[0], '');
+                    } else {
+                        // 如果没有precision声明，添加默认的
+                        versionHeader += 'precision highp float;\n';
+                    }
+                    
+                    processedFragmentSource = versionHeader + processedFragmentSource;
+                }
+                
+                // WebGL2需要将texture2D替换为texture
+                processedFragmentSource = processedFragmentSource.replace(/texture2D\s*\(/g, 'texture(');
+                
+                // 替换varying为in（片段着色器）
+                processedFragmentSource = processedFragmentSource.replace(/\bvarying\b/g, 'in');
+                
+                // 添加out变量如果使用了gl_FragColor
+                if (processedFragmentSource.includes('gl_FragColor')) {
+                    // 在precision之后添加out声明
+                    const lines = processedFragmentSource.split('\n');
+                    let insertIndex = 0;
+                    
+                    // 找到precision声明之后的位置
+                    for (let i = 0; i < lines.length; i++) {
+                        if (lines[i].includes('precision')) {
+                            insertIndex = i + 1;
+                            break;
+                        }
+                    }
+                    
+                    // 如果找不到precision，在version之后插入
+                    if (insertIndex === 0) {
+                        for (let i = 0; i < lines.length; i++) {
+                            if (lines[i].includes('#version')) {
+                                insertIndex = i + 1;
+                                break;
+                            }
+                        }
+                    }
+                    
+                    // 插入out声明
+                    lines.splice(insertIndex, 0, 'out vec4 fragColor;');
+                    processedFragmentSource = lines.join('\n');
+                    
+                    // 替换gl_FragColor为fragColor
+                    processedFragmentSource = processedFragmentSource.replace(/gl_FragColor/g, 'fragColor');
+                }
+            }
             
             // 编译shader
             const vertexShader = this.compileShader(vertexSource, gl.VERTEX_SHADER);
-            const fragmentShader = this.compileShader(fragmentSource, gl.FRAGMENT_SHADER);
+            const fragmentShader = this.compileShader(processedFragmentSource, gl.FRAGMENT_SHADER);
             
             // 链接程序
             const program = this.linkProgram(vertexShader, fragmentShader);
@@ -464,29 +541,33 @@ export class WebGLRenderer {
         let width, height;
         
         // 根据容器尺寸和当前宽高比计算最佳画布尺寸
-        if (containerWidth / containerHeight > this.aspectRatio) {
+        const containerAspectRatio = containerWidth / containerHeight;
+        
+        if (containerAspectRatio > this.aspectRatio) {
             // 容器更宽，以高度为基准
             height = containerHeight;
-            width = height * this.aspectRatio;
+            width = Math.floor(height * this.aspectRatio);
         } else {
-            // 容器更高，以宽度为基准
+            // 容器更高或相等，以宽度为基准
             width = containerWidth;
-            height = width / this.aspectRatio;
+            height = Math.floor(width / this.aspectRatio);
         }
         
-        // 确保尺寸不为0
-        width = Math.max(Math.floor(width), 1);
-        height = Math.max(Math.floor(height), 1);
+        // 确保尺寸不为0且不超过容器
+        width = Math.max(Math.min(Math.floor(width), containerWidth), 1);
+        height = Math.max(Math.min(Math.floor(height), containerHeight), 1);
         
-        console.log('调整画布大小 (' + this.getAspectRatioString() + '):', width, 'x', height);
+        console.log('调整画布大小 (' + this.getAspectRatioString() + '):', width, 'x', height, '容器:', containerWidth, 'x', containerHeight);
         
         if (this.canvas.width !== width || this.canvas.height !== height) {
             this.canvas.width = width;
             this.canvas.height = height;
             
-            // 设置canvas的CSS样式以居中显示
+            // 设置canvas的CSS样式以居中显示，并确保不超出容器
             this.canvas.style.width = width + 'px';
             this.canvas.style.height = height + 'px';
+            this.canvas.style.maxWidth = '100%';
+            this.canvas.style.maxHeight = '100%';
             this.canvas.style.margin = 'auto';
             this.canvas.style.display = 'block';
             
