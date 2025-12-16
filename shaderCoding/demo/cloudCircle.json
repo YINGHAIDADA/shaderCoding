@@ -1,0 +1,17 @@
+{
+  "version": "1.0",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\nuniform sampler2D iChannel0;\n\n#define V vec3\n#define L(x) dot(x,x)\n#define R(a) mat3(1,V(0),cos(a),-sin(a),0,sin(a),cos(a))\n#define P(t) (.5 + .5 * sin(1.57 * (t + V(0, 1, 2)/3.)))\n#define N normalize\n#define O gl_FragColor\n#define I gl_FragCoord.xy\n\n/*================================\n=          Stormy Torus          =\n=         Author: Jaenam         =\n================================*/\n// Date:    2025-11-24\n// License: Creative Commons (CC BY-NC-SA 4.0)\n\n// -10 @OldEclipse\n// -12 @FabriceNeyret2\n// -2 Me :D\n// -9 @bug\n\nvoid main()\n{\n    float i,d,w, t = iTime, m = 1.;\n    vec3  p,k,r = iResolution,Z;\n     \n    for( O*= i ; \n         i++ < 1e2 && abs(p.x) < 6. ; \n         \n         d += w = .01 + .07* abs( max( mix( sin( length( ceil(4.*k.z) + k) ) \n               , sin( length(p) - 1. ) \n               , smoothstep(5., 5.5, p.y)\n               ), sqrt( dot(k,k) +16. -8.*length(k.xy) ) -1.5\n                                    ) -i/150. ),\n         O += max( 1.3/w * sin( vec4(1,2,3,1) + i*.5 ) , -length(k*k) )\n       )\n\n        for(\n        \n            k = vec3( (I+I-r.xy)/r.y *d, d - 10.),  \n            k.xz *= mat2( cos(sin(t/2.)*.785 + vec4(0,33,11,0))),\n\n            k.y < -6.3\n              ? k.y = -k.y -9.,\n                m = .5 : m,\n        \n            p = k*.5, w = .01 ; w < .2 ; w += w )\n            p.yz += cos( p.xy*.01 ) \n                  - abs( dot( sin(.02*p.z +.03*p.y +t+t + .3*p/w ), w+ Z ));     \n    \n    O = tanh(O*O/1e6)*m;  \n}\n\n\n/* Twigl Version\n\nhttps://x.com/Jaenam97/status/1992945636178575564?s=20\n\n*/\n\n/* Not so golfed version\n\nvoid mainImage( out vec4 O, vec2 I )\n{\n    float i,d,w,s,n,t=iTime,m=1.;\n    vec3 p,k,r = iResolution;\n    mat2 R = mat2(cos(sin(t/2.)*.785 +vec4(0,33,11,0)));\n    \n    for(O*=i; i++<1e2; O += max(sin(vec4(1,2,3,1)+i*.5)*1.3/w,-length(k*k))){\n    \n        p = vec3((I+I-r.xy)/r.y*d, d-10.);\n        \n        if(abs(p.x)>6.) break;\n        \n        p.xz *= R;\n\n        if(p.y < -6.3) {\n            p.y = -p.y-9.;\n            m = .5;\n        }\n        \n        k=p;\n\n        for(p*=.5,n = .01; n < .2; n += n)\n            p.yz += cos(p.xy*.01) - abs(dot(sin(.02*p.z+.03*p.y+2.*t + .3*p/n), p-p+n));\n            \n        s = length(k.xy)-4.;\n        w = mix(sin(length(ceil(k*4.).z+k)), sin(length(p)-1.), smoothstep(5., 5.5, p.y));\n        \n        d += w =.01+.07*abs(max(w,sqrt(s*s+k*k).z-1.5)-i/150.);\n       \n    }\n    \n    O = tanh(O*O/1e6)*m;  \n}\n*/\n",
+      "dependencies": []
+    },
+    {
+      "id": "buffera",
+      "name": "BufferA",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\n// 可以使用 iChannel0, iChannel1 等采样其他缓存\n// uniform sampler2D iChannel0;\n\nvoid main() {\n    vec2 uv = gl_FragCoord.xy / iResolution.xy;\n    \n    vec3 color = vec3(uv, 0.5);\n    \n    gl_FragColor = vec4(color, 1.0);\n}",
+      "dependencies": []
+    }
+  ]
+}

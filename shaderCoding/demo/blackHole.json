@@ -1,0 +1,17 @@
+{
+  "version": "1.0",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\nuniform sampler2D iChannel0;\n\n#define V vec3\n#define L(x) dot(x,x)\n#define R(a) mat3(1,V(0),cos(a),-sin(a),0,sin(a),cos(a))\n#define P(t) (.5 + .5 * sin(1.57 * (t + V(0, 1, 2)/3.)))\n#define N normalize\n#define C gl_FragColor\n#define I gl_FragCoord.xy\n\nvoid main() {\n    float i, D, Q, S, r, t = iTime;\n    vec2 U = iResolution.xy;\n    mat3 M = R(.6 * sin(.4 * t)); // camera rotation\n\n    V q, c,\n    p = V(0, 0, -3) * M, // ray origin\n    v = N(V((I - .5 * U) / U.y, 1)) * M; // initial velocity\n    \n    for (; i++ < 170. && (D = L(p)) < 99.;\n        q = (p.yxz * R(4. * (sin(12. * D) / D + t))).yxz, // disk domain\n        Q = .3 * max(abs(D-1.)-.9, abs(q.y)), // disk\n        c += step(Q,1e-2) * 5e-3 * P(atan(q.z, q.x)) / D,\n\n        q = p.zxy * R(.03 * L(p)) + .1 * t, // star domain\n        S = max(1. - Q, L(fract(q) - .5)), // stars\n        // c += (2e-4 / S) * P(5. * L(texture2D(iChannel0, floor(q) / 32.).xyz)),\n\n        r = (Q < 1e-3) ? 5e-4 : (Q > .1) ? .1 : min(min(D, Q), S), // step length\n        p += r * N(v), // step forward\n        v += step(iMouse.z,0.) * .3 / D * r * N(-p) // simulate velocity\n    );\n    C.rgb = c;\n}",
+      "dependencies": []
+    },
+    {
+      "id": "buffera",
+      "name": "BufferA",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\n// 可以使用 iChannel0, iChannel1 等采样其他缓存\n// uniform sampler2D iChannel0;\n\nvoid main() {\n    vec2 uv = gl_FragCoord.xy / iResolution.xy;\n    \n    vec3 color = vec3(uv, 0.5);\n    \n    gl_FragColor = vec4(color, 1.0);\n}",
+      "dependencies": []
+    }
+  ]
+}

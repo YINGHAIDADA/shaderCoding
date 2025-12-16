@@ -1,0 +1,17 @@
+{
+  "version": "1.0",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\n// 可以使用 iChannel0, iChannel1 等采样其他缓存\nuniform sampler2D iChannel0;\n\nvoid main() {\n    vec2 r = iResolution.xy;\n    vec2 fragCoord = gl_FragCoord.xy;\n    vec2 uv = (fragCoord.xy*2.-r) / r.y;\n    vec4 o = texture(iChannel0, fragCoord/r);\n    o *= 1.-length(uv)*.2;\n    \n    gl_FragColor = sqrt(1.-exp(-1.5*o*o));\n}",
+      "dependencies": []
+    },
+    {
+      "id": "buffer1",
+      "name": "Buffer1",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\n// 可以使用 iChannel0, iChannel1 等采样其他缓存\nuniform sampler2D iChannel0;\n\nvoid main() {\n    float pi = 3.14159265;\n    vec2 r = iResolution.xy;\n    vec2 fragCoord = gl_FragCoord.xy;\n    vec2 uv = (fragCoord*2.-r) / r.y;\n    float t = iTime, d, i, z = 0.;\n    \n    float focal = 1.4;\n    vec4 o = vec4(0,0,0,1);\n    for(i = 0.; i++<80.;\n      o += (cos(d/.1+vec4(1,2,2.5,0))+1.)/d*z)\n    {\n      vec3 p = z*normalize(vec3(uv, -focal)), q;\n\n      p.z = asin(sin((p.z-t)*.25)) / .8;\n    \n      p /= (1e-4+.048*dot(p,p));\n    \n      p.y += sin(p.z*2. + iTime*3.)*.3;\n      \n      float T = 2.5*t-d*12.;\n      float c = cos(T), s = sin(T);\n    \n      q = p;\n      q.xy *= mat2(c,s,-s,c);\n\n      for(d=1.;d++<9.;) q += asin(sin(q*d+t*2.)).yzx/d  / (pi*.5);\n\n      z += d = .1*abs(length(p)-3.-p.z*.25) + abs(q.z)*.1;\n    }\n    \n    o = o/1e4;\n    \n    gl_FragColor = mix(o, texture(iChannel0, fragCoord/r), .6);\n}",
+      "dependencies": []
+    }
+  ]
+}
