@@ -662,8 +662,20 @@ void main() {
                     // 重新创建所有缓存和标签页
                     buffers.forEach(buffer => {
                         this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
-                        this.compileShader(buffer.id);
                     });
+                    
+                    // 编译非 main 的 buffer
+                    buffers.forEach(buffer => {
+                        if (buffer.id !== 'main') {
+                            this.compileShader(buffer.id);
+                        }
+                    });
+                    
+                    // 最后编译 main
+                    const mainBuffer = buffers.find(buffer => buffer.id === 'main');
+                    if (mainBuffer) {
+                        this.compileShader(mainBuffer.id);
+                    }
                     
                     // 切换到第一个标签页
                     if (buffers.length > 0) {
@@ -852,10 +864,23 @@ void main() {
                 
                 // 加载缓存
                 if (project.buffers && project.buffers.length > 0) {
+                    // 先创建所有 buffer（包括渲染缓存）
                     project.buffers.forEach(buffer => {
                         this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
-                        this.compileShader(buffer.id);
                     });
+                    
+                    // 然后编译非 main 的 buffer
+                    project.buffers.forEach(buffer => {
+                        if (buffer.id !== 'main') {
+                            this.compileShader(buffer.id);
+                        }
+                    });
+                    
+                    // 最后编译 main
+                    const mainBuffer = project.buffers.find(buffer => buffer.id === 'main');
+                    if (mainBuffer) {
+                        this.compileShader(mainBuffer.id);
+                    }
                     
                     // 切换到第一个标签页
                     const firstBuffer = project.buffers[0];
@@ -1000,10 +1025,23 @@ void main() {
                 
                 // 加载缓存
                 if (data.buffers && data.buffers.length > 0) {
+                    // 先创建所有 buffer（包括渲染缓存）
                     data.buffers.forEach(buffer => {
                         this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
-                        this.compileShader(buffer.id);
                     });
+                    
+                    // 然后编译非 main 的 buffer
+                    data.buffers.forEach(buffer => {
+                        if (buffer.id !== 'main') {
+                            this.compileShader(buffer.id);
+                        }
+                    });
+                    
+                    // 最后编译 main
+                    const mainBuffer = data.buffers.find(buffer => buffer.id === 'main');
+                    if (mainBuffer) {
+                        this.compileShader(mainBuffer.id);
+                    }
                     
                     // 切换到第一个标签页
                     const firstBuffer = data.buffers[0];
