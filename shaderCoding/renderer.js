@@ -384,9 +384,9 @@ export class WebGLRenderer {
 
         // 渲染所有缓存（按依赖顺序）
         const sortedBuffers = this.topologicalSort();
-        for (const bufferName of sortedBuffers) {
-            this.renderBuffer(bufferName);
-        }
+        sortedBuffers.forEach((bufferName, index) => {
+            this.renderBuffer(bufferName, index);
+        });
 
         // 渲染主画布
         if (this.program) {
@@ -436,7 +436,7 @@ export class WebGLRenderer {
     }
 
     // 渲染单个缓存
-    renderBuffer(bufferName) {
+    renderBuffer(bufferName, bufferIndex = -1) {
         const gl = this.gl;
         const renderBuffer = this.renderBuffers.get(bufferName);
 
@@ -472,14 +472,18 @@ export class WebGLRenderer {
         this.bindBufferTextures(
             renderBuffer.dependencies,
             bufferName,
-            renderBuffer.programInfo
+            renderBuffer.programInfo,
+            bufferIndex
         );
 
         // 绘制
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        // 如果使用了iChannel0，复制当前帧到prevTexture用于temporal accumulation
-        if (renderBuffer.programInfo.uniforms.iChannel0 !== undefined) {
+        // 如果使用了iChannel{bufferIndex}，复制当前帧到prevTexture用于temporal accumulation
+        if (
+            renderBuffer.programInfo.uniforms[`iChannel${bufferIndex}`] !==
+            undefined
+        ) {
             gl.bindTexture(gl.TEXTURE_2D, renderBuffer.prevTexture);
             gl.copyTexSubImage2D(
                 gl.TEXTURE_2D,
@@ -498,25 +502,12 @@ export class WebGLRenderer {
     bindBufferTextures(
         dependencies = [],
         bufferName = null,
-        programInfo = null
+        programInfo = null,
+        bufferIndex = -1
     ) {
         const gl = this.gl;
 
         if (bufferName) {
-            // 对于buffer，检查是否需要temporal accumulation
-            const hasTemporal =
-                programInfo && programInfo.uniforms.iChannel0 !== undefined;
-            let startIndex = hasTemporal ? 1 : 0;
-
-            if (hasTemporal) {
-                // 绑定上一帧纹理到iChannel0
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(
-                    gl.TEXTURE_2D,
-                    this.renderBuffers.get(bufferName).prevTexture
-                );
-            }
-
             // 绑定其他纹理
             let texturesToBind = [];
 
@@ -536,13 +527,25 @@ export class WebGLRenderer {
                 }
             }
 
-            texturesToBind.forEach((tex, idx) => {
-                let index = startIndex + idx;
+            texturesToBind.forEach((tex, index) => {
                 if (index < 4) {
                     gl.activeTexture(gl.TEXTURE0 + index);
                     gl.bindTexture(gl.TEXTURE_2D, tex);
                 }
             });
+
+            // 如果使用了iChannel{bufferIndex}，绑定prevTexture用于temporal accumulation
+            if (
+                programInfo &&
+                bufferIndex >= 0 &&
+                programInfo.uniforms[`iChannel${bufferIndex}`] !== undefined
+            ) {
+                gl.activeTexture(gl.TEXTURE0 + bufferIndex);
+                gl.bindTexture(
+                    gl.TEXTURE_2D,
+                    this.renderBuffers.get(bufferName).prevTexture
+                );
+            }
         } else {
             // 对于主渲染，绑定所有纹理
             let index = 0;
