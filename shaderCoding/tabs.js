@@ -84,6 +84,13 @@ export class TabManager {
         closeBtn.onmouseout = () => {
             closeBtn.style.color = 'var(--retro-text-dim)';
         };
+        
+        // common 标签不可关闭
+        if (id === 'common') {
+            closeBtn.disabled = true;
+            closeBtn.style.display = 'none';
+        }
+        
         tabElement.appendChild(closeBtn);
         
         // 点击切换标签页
@@ -154,6 +161,10 @@ export class TabManager {
     
     // 关闭标签页
     closeTab(id) {
+        if (id === 'common') {
+            alert('common 标签页不可关闭');
+            return;
+        }
         if (!this.tabs.has(id)) {
             return;
         }

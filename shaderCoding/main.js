@@ -91,6 +91,7 @@ class ShaderApp {
         
         // 创建默认缓存（异步加载）
         await this.createDefaultBuffer();
+        this.ensureCommonBuffer();
         
         // 从LocalStorage加载
         this.loadFromStorage();
@@ -367,9 +368,52 @@ void main() {
         }
     }
     
+    // 确保存在 common 缓存
+    ensureCommonBuffer() {
+        if (this.buffers.has('common')) {
+            return;
+        }
+        const defaultCommonCode = `// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。
+// 注意：#version 会被忽略，版本声明请放在具体 Buffer 顶部。
+`;
+        this.createBuffer('common', defaultCommonCode, [], {
+            isCommon: true,
+            skipNode: true,
+            skipRenderBuffer: true
+        });
+    }
+    
+    // 获取公共代码（去掉 #version 以避免冲突）
+    getCommonCode() {
+        const common = this.buffers.get('common');
+        if (!common || !common.code) return '';
+        return common.code.replace(/^\s*#version[^\n]*\n?/i, '').trim();
+    }
+    
+    // 组合最终着色器源码：#version 在最前，其次 common，最后当前 buffer 代码
+    buildShaderSource(buffer) {
+        const commonCode = this.getCommonCode();
+        const original = buffer.code || '';
+        let versionLine = '';
+        let body = original;
+        const versionMatch = original.match(/^\s*#version[^\n]*\n?/);
+        if (versionMatch) {
+            versionLine = versionMatch[0].trim();
+            body = original.slice(versionMatch[0].length);
+        }
+        const parts = [];
+        if (versionLine) parts.push(versionLine);
+        if (commonCode) parts.push(commonCode);
+        parts.push(body.trimStart());
+        return parts.filter(Boolean).join('\n\n');
+    }
+    
     // 创建缓存
-    createBuffer(name, code, dependencies = []) {
+    createBuffer(name, code, dependencies = [], options = {}) {
         const id = name.toLowerCase().replace(/\s+/g, '_');
+        const isCommon = options.isCommon || id === 'common';
+        const skipNode = options.skipNode || isCommon;
+        const skipRenderBuffer = options.skipRenderBuffer || isCommon;
         
         if (this.buffers.has(id)) {
             console.warn('缓存已存在:', id);
@@ -380,7 +424,8 @@ void main() {
             id: id,
             name: name,
             code: code,
-            dependencies: dependencies
+            dependencies: dependencies,
+            isCommon: isCommon
         };
         
         this.buffers.set(id, buffer);
@@ -389,10 +434,12 @@ void main() {
         this.tabManager.createTab(id, name, code);
         
         // 创建节点
-        this.nodeView.createNode(id, name, dependencies);
+        if (!skipNode) {
+            this.nodeView.createNode(id, name, dependencies);
+        }
         
-        // 如果不是主缓存，创建渲染缓存
-        if (id !== 'main') {
+        // 如果不是主缓存且需要渲染缓存，创建渲染缓存
+        if (id !== 'main' && !skipRenderBuffer) {
             this.renderer.createRenderBuffer(id, this.canvas.width, this.canvas.height, dependencies);
         }
         
@@ -482,6 +529,10 @@ void main() {
     
     // 处理标签页关闭
     handleTabClose(id, tab) {
+        if (id === 'common') {
+            this.showCompileStatus('Common 标签不可关闭', 'error');
+            return;
+        }
         // 在删除之前，检查删除后是否还有标签页，如果没有则保存所有缓存
         if (this.buffers.size === 1) {
             // 这是最后一个标签页，保存所有缓存信息到localStorage
@@ -573,8 +624,17 @@ void main() {
         this.editor.clearErrorLines();
         this.hideError();
         
+        // common 仅用于注入，不单独编译
+        if (buffer.isCommon) {
+            this.showCompileStatus('Common Saved', 'success');
+            this.tabManager.setTabModified(bufferId, false);
+            return { success: true, skipped: true };
+        }
+        
+        const finalSource = this.buildShaderSource(buffer);
+        
         // 编译shader
-        const result = this.renderer.setShader(buffer.code, bufferId);
+        const result = this.renderer.setShader(finalSource, bufferId);
         
         if (result.success) {
             this.showCompileStatus('Compiled Successfully', 'success');
@@ -664,9 +724,12 @@ void main() {
                         this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
                     });
                     
-                    // 编译非 main 的 buffer
+                    // 确保存在 common
+                    this.ensureCommonBuffer();
+                    
+                    // 编译非 main 的 buffer（跳过 common）
                     buffers.forEach(buffer => {
-                        if (buffer.id !== 'main') {
+                        if (buffer.id !== 'main' && buffer.id !== 'common') {
                             this.compileShader(buffer.id);
                         }
                     });
@@ -869,14 +932,17 @@ void main() {
                         this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
                     });
                     
-                    // 然后编译非 main 的 buffer
+                    // 确保存在 common
+                    this.ensureCommonBuffer();
+                    
+                    // 然后编译非 main 的 buffer（跳过 common）
                     project.buffers.forEach(buffer => {
-                        if (buffer.id !== 'main') {
+                        if (buffer.id !== 'main' && buffer.id !== 'common') {
                             this.compileShader(buffer.id);
                         }
                     });
                     
-                    // 最后编译 main
+                    // 最后编译 main（会自动注入 common）
                     const mainBuffer = project.buffers.find(buffer => buffer.id === 'main');
                     if (mainBuffer) {
                         this.compileShader(mainBuffer.id);
@@ -885,6 +951,9 @@ void main() {
                     // 切换到第一个标签页
                     const firstBuffer = project.buffers[0];
                     this.tabManager.switchTab(firstBuffer.id);
+                } else {
+                    // 没有缓存时也要确保 common 存在
+                    this.ensureCommonBuffer();
                 }
                 
                 // 加载布局
@@ -1030,14 +1099,17 @@ void main() {
                         this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
                     });
                     
-                    // 然后编译非 main 的 buffer
+                    // 确保存在 common
+                    this.ensureCommonBuffer();
+                    
+                    // 然后编译非 main 的 buffer（跳过 common）
                     data.buffers.forEach(buffer => {
-                        if (buffer.id !== 'main') {
+                        if (buffer.id !== 'main' && buffer.id !== 'common') {
                             this.compileShader(buffer.id);
                         }
                     });
                     
-                    // 最后编译 main
+                    // 最后编译 main（会自动注入 common）
                     const mainBuffer = data.buffers.find(buffer => buffer.id === 'main');
                     if (mainBuffer) {
                         this.compileShader(mainBuffer.id);
@@ -1046,6 +1118,8 @@ void main() {
                     // 切换到第一个标签页
                     const firstBuffer = data.buffers[0];
                     this.tabManager.switchTab(firstBuffer.id);
+                } else {
+                    this.ensureCommonBuffer();
                 }
                 
                 this.showCompileStatus('Import Success', 'success');
