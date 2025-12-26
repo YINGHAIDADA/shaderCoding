@@ -1,0 +1,19 @@
+{
+  "version": "1.0",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n#define I gl_FragCoord.xy\n#define O gl_FragColor\nvoid main()\n{\n    //Raymarch depth\n    float z,\n    //Step distance\n    d,\n    //Raymarch iterator\n    i;\n    //Clear fragColor and raymarch 20 steps\n    for(O*=i; i++<2e1; )\n    {\n        //Sample point (from ray direction)\n        vec3 p = z*normalize(vec3(I+I,0)-iResolution.xyx)+.1;\n        \n        //Polar coordinates and additional transformations\n        p = vec3(atan(p.y/.2,p.x)*2., p.z/3., length(p.xy)-5.-z*.2);\n        \n        //Apply turbulence and refraction effect\n        for(d=0.; d++<7.;)\n            p += sin(p.yzx*d+iTime+.3*i)/d;\n            \n        //Distance to cylinder and waves with refraction\n        z += d = length(vec4(.4*cos(p)-.4, p.z));\n        \n        //Coloring and brightness\n        O += (1.+cos(p.x+i*.4+z+vec4(6,1,2,0)))/d;\n    }\n    //Tanh tonemap\n    O = tanh(O*O/4e2);\n}",
+      "dependencies": [],
+      "isCommon": false
+    },
+    {
+      "id": "common",
+      "name": "common",
+      "code": "// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。\n// 注意：#version 会被忽略，版本声明请放在具体 Buffer 顶部。\n",
+      "dependencies": [],
+      "isCommon": true
+    }
+  ]
+}

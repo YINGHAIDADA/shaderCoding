@@ -1,0 +1,26 @@
+{
+  "version": "1.0",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\nuniform sampler2D iChannel0;\n#define fragColor gl_FragColor\n#define fragCoord gl_FragCoord.xy\n\n// SDF of a rounded rectangle. Shamelessly copied from https://iquilezles.org/articles/distfunctions/.\nfloat sdfRect(vec2 center, vec2 size, vec2 p, float r)\n{\n    vec2 p_rel = p - center;\n    vec2 q = abs(p_rel) - size;\n    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n}\n\n// Thickness is the t in the doc.\nvec3 getNormal(float sd, float thickness)\n{\n    float dx = dFdx(sd);\n    float dy = dFdy(sd);\n\n    // The cosine and sine between normal and the xy plane.\n    float n_cos = max(thickness + sd, 0.0) / thickness;\n    float n_sin = sqrt(1.0 - n_cos * n_cos);\n\n    return normalize(vec3(dx * n_cos, dy * n_cos, n_sin));\n}\n\n// The height (z component) of the pad surface at sd.\nfloat height(float sd, float thickness)\n{\n    if(sd >= 0.0)\n    {\n        return 0.0;\n    }\n    if(sd < -thickness)\n    {\n        return thickness;\n    }\n\n    float x = thickness + sd;\n    return sqrt(thickness * thickness - x * x);\n}\n\nvec4 bgImage(vec2 uv)\n{\n    return texture(iChannel0, uv);\n}\n\nvec4 bg(vec2 uv)\n{ \n    return bgImage(uv);\n}\n\nvoid main()\n{\n    vec2 uv = fragCoord / iResolution.xy;\n\n    float thickness = 14.0;\n    float index = 1.5;\n    float base_height = thickness * 8.0;\n    float color_mix = 0.3;\n    vec4 color_base = vec4(1.0, 1.0, 1.0, 0.0);\n    \n    vec2 center = iResolution.xy * 0.5;\n    if(iMouse.w > 0.0){\n        center = iMouse.xy;\n    }\n    \n    if(center == vec2(0.0, 0.0))\n    {\n        center = iResolution.xy * 0.5;\n    }\n    \n    float sd = sdfRect(center, vec2(128.0, 0.0), fragCoord, 64.0);\n    // Naive background pass-through without anti-aliasing\n    // if(sd >= 0.0)\n    // {\n    //     fragColor = mix(vec4(0.0), bg(uv),\n    //                     clamp(sd / 100.0, 0.0, 1.0) * 0.1 + 0.9);\n    //     return;\n    // }\n    \n    // Background pass-through with anti-aliasing\n    vec4 bg_col = vec4(0.0);\n    bg_col = mix(vec4(0.0), bg(uv),clamp(sd / 100.0, 0.0, 1.0) * 0.1 + 0.9);\n    bg_col.a = smoothstep(-4.,0.,sd);\n    \n    vec3 normal = getNormal(sd, thickness);\n    \n    // A ray going -z hits the top of the pad, where would it hit on\n    // the z = -base_height plane?\n    vec3 incident = vec3(0.0, 0.0, -1.0); // Should be normalized.\n    vec3 refract_vec = refract(incident, normal, 1.0/index);\n    float h = height(sd, thickness);\n    float refract_length = (h + base_height) /\n        dot(vec3(0.0, 0.0, -1.0), refract_vec);\n    // This is the screen coord of the ray hitting the z = -base_height\n    // plane.\n    vec2 coord1 = fragCoord + refract_vec.xy * refract_length;\n    vec4 refract_color = bg(coord1 / iResolution.xy);\n\n    // Reflection\n    vec3 reflect_vec = reflect(incident, normal);\n    vec4 reflect_color = vec4(0.0);\n\n    float c = clamp(abs(reflect_vec.x - reflect_vec.y), 0.0, 1.0);\n    reflect_color = vec4(c,c,c, 0.0);\n\n    fragColor = mix(mix(refract_color, reflect_color, (1.0 - normal.z) * 2.0),\n                    color_base, color_mix);\n                    \n    // Mix with bg for anti-aliasing\n    fragColor = clamp(fragColor,0.,1.);\n    bg_col = clamp(bg_col,0.,1.);\n    fragColor = mix(fragColor,bg_col,bg_col.a);                \n}",
+      "dependencies": [],
+      "isCommon": false
+    },
+    {
+      "id": "common",
+      "name": "common",
+      "code": "// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。\n// 注意：#version 会被忽略，版本声明请放在具体 Buffer 顶部。\n",
+      "dependencies": [],
+      "isCommon": true
+    },
+    {
+      "id": "buffera",
+      "name": "BufferA",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\n// 可以使用 iChannel0, iChannel1 等采样其他缓存\n// uniform sampler2D iChannel0;\n#define fragColor gl_FragColor\n#define fragCoord gl_FragCoord.xy\nfloat hash1(vec2 p)\n{\n \treturn fract(sin(p.x*91.5-p.y*82.6)*377.4); \n}\n\nvoid main()\n{\n    const float aa = 4.;\n    \n    vec3 n = vec3(0);\n    \n    for(float x = 0.;x<aa;x++)\n    for(float y = 0.;y<aa;y++)\n    {\n        vec2 uv = (fragCoord+vec2(x,y)/aa)/iResolution.y;\n        vec2 ang = sqrt(vec2(.9,.1));\n        uv *= mat2(ang,-ang.y,ang.x);\n\n        float h1 = floor(hash1(floor(uv*8.))+.5);\n        float h2 = hash1(floor(uv*vec2(8.+120.*h1,120.-120.*h1))+.9);\n        float h3 = pow(hash1(floor(uv*8.)+.1),.2);\n        n += pow(vec3(h2*h3),vec3(3,2,1));\n    }\n    float v = length(fragCoord/iResolution.xy-.5);\n    n /= aa*aa;\n    n /= 1.+4.*v*v;\n    fragColor = vec4(n,1);\n}",
+      "dependencies": [],
+      "isCommon": false
+    }
+  ]
+}

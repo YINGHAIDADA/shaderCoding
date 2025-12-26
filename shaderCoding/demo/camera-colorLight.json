@@ -1,0 +1,26 @@
+{
+  "version": "1.0",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\nuniform sampler2D iChannel0;\n#define fragColor gl_FragColor\n#define fragCoord gl_FragCoord.xy\n\n/*\n    \"GM Shaders: Phi, Rect Blur\" by @XorDev\n\n    Written for my Phi tutorial:\n    https://mini.gmshaders.com/p/phi\n*/\n\n//Golden Angle, Tau*(2-Phi)\n#define G_A 2.399963\n//Half pi, Tau/4.0\n#define HPI 1.570796\n\n//Gamma for blurring\n#define GAMMA 6.0\n//I chose 6 for clarity\n//2.2 is most accurate\n//2.0 is a fast approximation\n\nvoid main()\n{\n    //Compute texel size from screen resolution\n    vec2 texel = 1.0 /iResolution.xy;\n    //Compute screen uvs\n    vec2 uv = fragCoord * texel;\n    \n    //Time value for range dimensions\n    float t = iTime - sin(iTime*8.0)/8.0;\n    //Compute kernel range\n    float radius = sin(t) * iResolution.y * 0.05;\n    //Use mouse when pressed\n    if (iMouse.z>0.) radius = (iMouse.x - iResolution.x*0.5)*0.3;\n    \n    //Sample quality level\n    float level = floor(roundEven(fragCoord.x)*texel.x*4.0);\n    //Compute sample number: 20, 40, 80 and 160\n    float num = 20.0 * exp2(level);\n    \n    //Blur total for averaging\n    vec4 blur = vec4(0);\n    for(float i=0.0; i<num; i++)\n    {\n        //Compute sample coordinates\n        //To optimize this, precompute the Golden Angle rotation matrix\n        //Then you can just multiply a fixed vector by that with each iteration.\n        //See: https://www.shadertoy.com/view/4d2Xzw\n        vec2 c = uv + cos(i*G_A + vec2(0,HPI)) * sqrt(i/num) * radius * texel;\n        //Apply gamma correction\n        blur += pow(texture(iChannel0, c), vec4(GAMMA));\n    }  \n    //Compute average and convert back to sRGB (with level dividers)\n    fragColor = pow(blur / num, vec4(1.0/GAMMA)) - fwidth(level);\n}",
+      "dependencies": [],
+      "isCommon": false
+    },
+    {
+      "id": "common",
+      "name": "common",
+      "code": "// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。\n// 注意：#version 会被忽略，版本声明请放在具体 Buffer 顶部。\n",
+      "dependencies": [],
+      "isCommon": true
+    },
+    {
+      "id": "buffera",
+      "name": "BufferA",
+      "code": "precision highp float;\n\nuniform vec3 iResolution;\nuniform float iTime;\nuniform int iFrame;\nuniform vec4 iMouse;\n\n#define fragColor gl_FragColor\n#define fragCoord gl_FragCoord.xy\n// 可以使用 iChannel0, iChannel1 等采样其他缓存\n// uniform sampler2D iChannel0;\n\nvoid main() {\n    // Shadertoy built-in variables\n    vec2 resolution = iResolution.xy;\n    float time = 30.;\n\n    // Convert Godot's uniforms to Shadertoy's uniforms\n    float brightness = 9.044;\n    float min_limit = -0.5;\n    float contrast_scale = 360.0;\n    float vignette_power = 2.0;\n    float vignette_scale = 0.763;\n    float num_loops = 14.0;\n    float flow_rotation_angle = 150.0;\n    float flow_velocity = 0.033;\n    float flow_intensity_scale = 40.0;\n    float diagonal_brightness = 1.0;\n    float uv_rotation_angle = 267.0;\n    float swirl_rotation_angle = 80.0;\n    float stabilization_value = 0.061;\n\n    // Shader logic\n    vec2 u = .2 * (2.0 * fragCoord - resolution) / resolution.y;\n\n    float rotation_rad = radians(uv_rotation_angle);\n    vec2 col1 = vec2(cos(rotation_rad), sin(rotation_rad));\n    vec2 col2 = vec2(-sin(rotation_rad), cos(rotation_rad));\n    mat2 rotation_matrix = mat2(col1, col2);\n    u = u * rotation_matrix;\n    \n    vec4 z = vec4(1, 2, 3, 0);\n    vec4 o = z;\n    \n    float t = time;\n    float a = 0.5;\n    \n    vec2 flow_direction = vec2(cos(radians(flow_rotation_angle)), sin(radians(flow_rotation_angle)));\n\n    float swirl_rad = radians(swirl_rotation_angle);\n    vec4 light_direction_params = vec4(0, 11.0 * cos(swirl_rad), 33.0 * sin(swirl_rad), 0);\n\n    for (float i = 0.0; i < num_loops; ++i) {\n        vec4 m_vec = cos(i + 0.02 * t - light_direction_params);\n        mat2 m = mat2(m_vec.xy, m_vec.zw);\n        \n        float denominator_stabilizer = max(0.001, 0.5 - dot(u, u));\n        \n        float flow_offset = dot(flow_direction, u.yx) * flow_intensity_scale;\n        \n        float diagonal_mask = pow(abs(dot(flow_direction, normalize(u.yx))), 4.0);\n        float color_intensity_scale = mix(1.0, diagonal_brightness, diagonal_mask);\n\n        o += (1.0 + cos(z + t)) / \n            max(stabilization_value, length((1.0 + i * dot(u, u)) \n            * sin(1.5 * u / denominator_stabilizer - flow_offset + t * flow_velocity))) \n            * color_intensity_scale;\n        \n        vec2 v = cos(++t - 7.0 * u * pow(a += 0.03, i)) - 5.0 * u;\n        \n        u += tanh(40.0 * dot(u * m, u) * cos(1e2 * u.yx + t)) / 2e2 + 0.2 * a * u + cos(4.0 / exp(dot(o, o) / 1e2) + t) / 3e2;\n    }\n    \n    o = brightness / (min(o, min_limit) + contrast_scale / o);\n    \n    float vignette_mask = 1.0 - pow(length(u) * vignette_scale, vignette_power);\n    \n    fragColor = vec4(o.rgb, clamp(vignette_mask, 0.0, 1.0));\n}",
+      "dependencies": [],
+      "isCommon": false
+    }
+  ]
+}
