@@ -873,6 +873,15 @@
             width: 160px;
         }
 
+        body.preview-fullscreen #editorContainer,
+        body.preview-fullscreen #resizer {
+            display: none !important;
+        }
+
+        body.preview-fullscreen #workspace {
+            grid-template-columns: minmax(0, 1fr) 0px 0px !important;
+        }
+
         .dock-group {
             display: flex;
             align-items: center;
@@ -1009,6 +1018,7 @@
             <input id="timeSlider" type="range" min="0" max="60" step="0.01" value="0">
             <span id="timeReadout" class="retro-label">0.00</span>
             <button id="resetTimeBtn" class="retro-btn retro-btn-gray" type="button">RST</button>
+            <button id="stepBtn" class="retro-btn retro-btn-gray" type="button">STEP</button>
         </div>
         <div class="retro-divider"></div>
         <div class="dock-group">
@@ -1025,11 +1035,14 @@
             <button id="saveBtn" class="retro-btn retro-btn-gray" type="button">SAVE</button>
             <button id="exportBtn" class="retro-btn retro-btn-gray" type="button">EXPORT</button>
             <button id="importBtn" class="retro-btn retro-btn-gray" type="button">IMPORT</button>
+            <button id="shotBtn" class="retro-btn retro-btn-gray" type="button">SHOT</button>
+            <button id="fullBtn" class="retro-btn retro-btn-orange" type="button">FULL</button>
             <input type="file" id="importFile" accept=".json" class="hidden">
             <input type="file" id="channelFile" accept="image/*" class="hidden">
+            <input type="file" id="cubemapFile" accept="image/*" multiple class="hidden">
         </div>
     </div>
 
-    <script type="module" src="./main.js?v=20261217b"></script>
+    <script type="module" src="./main.js?v=20261217c"></script>
 </body>
 </html>

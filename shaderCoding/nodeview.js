@@ -9,6 +9,8 @@ export class NodeView {
         this.selectedNode = null;
         this.draggedNode = null;
         this.dragOffset = { x: 0, y: 0 };
+        this.wiring = null;
+        this.wireCallback = null;
         
         this.init();
     }
@@ -28,7 +30,7 @@ export class NodeView {
     }
     
     // 创建节点
-    createNode(id, name, dependencies = [], position = null) {
+    createNode(id, name, dependencies = [], position = null, channels = null) {
         if (this.nodes.has(id)) {
             console.warn('节点已存在:', id);
             return;
@@ -43,6 +45,7 @@ export class NodeView {
             id: id,
             name: name,
             dependencies: dependencies,
+            channels: channels,
             position: position,
             element: null
         };
@@ -53,6 +56,8 @@ export class NodeView {
         nodeElement.style.left = position.x + 'px';
         nodeElement.style.top = position.y + 'px';
         nodeElement.style.width = '180px';
+        nodeElement.style.minHeight = '110px';
+        nodeElement.style.paddingBottom = '28px';
         nodeElement.style.userSelect = 'none';
         nodeElement.dataset.nodeId = id;
         
@@ -67,34 +72,43 @@ export class NodeView {
         nodeElement.appendChild(title);
         this.renderDependencyList(nodeElement, dependencies);
         
-        // 输入端口
-        const inputPort = document.createElement('div');
-        inputPort.style.position = 'absolute';
-        inputPort.style.width = '12px';
-        inputPort.style.height = '12px';
-        inputPort.style.background = 'var(--retro-blue)';
-        inputPort.style.borderRadius = '50%';
-        inputPort.style.left = '-6px';
-        inputPort.style.top = '50%';
-        inputPort.style.transform = 'translateY(-50%)';
-        inputPort.style.border = '2px solid var(--retro-border-dark)';
-        inputPort.style.boxShadow = '0 2px 4px rgba(0,0,0,0.3)';
-        inputPort.title = 'INPUT';
-        nodeElement.appendChild(inputPort);
-        
-        // 输出端口
+        for (let slot = 0; slot < 4; slot++) {
+            const inputPort = document.createElement('div');
+            inputPort.className = 'node-port node-input';
+            inputPort.dataset.nodeId = id;
+            inputPort.dataset.slot = String(slot);
+            inputPort.style.position = 'absolute';
+            inputPort.style.width = '12px';
+            inputPort.style.height = '12px';
+            inputPort.style.background = 'var(--retro-blue)';
+            inputPort.style.borderRadius = '50%';
+            inputPort.style.left = '-6px';
+            inputPort.style.top = (28 + slot * 18) + 'px';
+            inputPort.style.border = '2px solid var(--retro-border-dark)';
+            inputPort.style.boxShadow = '0 2px 4px rgba(0,0,0,0.3)';
+            inputPort.title = 'CH' + slot;
+            inputPort.addEventListener('mousedown', (event) => event.stopPropagation());
+            nodeElement.appendChild(inputPort);
+        }
+
         const outputPort = document.createElement('div');
+        outputPort.className = 'node-port node-output';
+        outputPort.dataset.nodeId = id;
         outputPort.style.position = 'absolute';
         outputPort.style.width = '12px';
         outputPort.style.height = '12px';
         outputPort.style.background = 'var(--retro-green)';
         outputPort.style.borderRadius = '50%';
         outputPort.style.right = '-6px';
-        outputPort.style.top = '50%';
-        outputPort.style.transform = 'translateY(-50%)';
+        outputPort.style.top = '46px';
         outputPort.style.border = '2px solid var(--retro-border-dark)';
         outputPort.style.boxShadow = '0 2px 4px rgba(0,0,0,0.3)';
         outputPort.title = 'OUTPUT';
+        outputPort.addEventListener('mousedown', (event) => {
+            event.stopPropagation();
+            event.preventDefault();
+            this.wiring = { fromId: id };
+        });
         nodeElement.appendChild(outputPort);
         
         // 点击事件
@@ -118,9 +132,9 @@ export class NodeView {
         
         // 拖拽事件
         nodeElement.addEventListener('mousedown', (e) => {
-            if (e.button === 0) { // 左键
-                this.startDrag(id, e);
-            }
+            if (e.button !== 0) return;
+            if (e.target.closest && e.target.closest('.node-port')) return;
+            this.startDrag(id, e);
         });
         
         node.element = nodeElement;
@@ -230,6 +244,15 @@ export class NodeView {
     
     // 处理鼠标释放
     handleMouseUp(e) {
+        if (this.wiring) {
+            const target = document.elementFromPoint(e.clientX, e.clientY);
+            const port = target && target.closest ? target.closest('.node-input') : null;
+            if (port && this.wireCallback) {
+                this.wireCallback(this.wiring.fromId, port.dataset.nodeId, Number(port.dataset.slot));
+            }
+            this.wiring = null;
+            this.drawConnections();
+        }
         if (this.draggedNode) {
             const node = this.nodes.get(this.draggedNode);
             if (node) {
@@ -247,10 +270,16 @@ export class NodeView {
         
         // 为每个节点绘制到其依赖的连接线
         for (const node of this.nodes.values()) {
-            if (node.dependencies.length > 0) {
-                node.dependencies.forEach(depId => {
+            if (node.channels && node.channels.length) {
+                node.channels.forEach((channel, slot) => {
+                    if (channel && channel.type === 'buffer' && channel.id && this.nodes.has(channel.id)) {
+                        this.drawConnection(channel.id, node.id, slot);
+                    }
+                });
+            } else if (node.dependencies.length > 0) {
+                node.dependencies.forEach((depId, slot) => {
                     if (this.nodes.has(depId)) {
-                        this.drawConnection(depId, node.id);
+                        this.drawConnection(depId, node.id, slot);
                     }
                 });
             }
@@ -258,18 +287,18 @@ export class NodeView {
     }
     
     // 绘制单条连接线
-    drawConnection(fromId, toId) {
+    drawConnection(fromId, toId, slot = 0) {
         const fromNode = this.nodes.get(fromId);
         const toNode = this.nodes.get(toId);
         
         if (!fromNode || !toNode) return;
         
         // 计算起点和终点（端口位置）
-        const fromX = fromNode.position.x + 150; // 输出端口在右侧
-        const fromY = fromNode.position.y + fromNode.element.offsetHeight / 2;
+        const fromX = fromNode.position.x + 180;
+        const fromY = fromNode.position.y + 52;
         
-        const toX = toNode.position.x; // 输入端口在左侧
-        const toY = toNode.position.y + toNode.element.offsetHeight / 2;
+        const toX = toNode.position.x;
+        const toY = toNode.position.y + 34 + slot * 18;
         
         // 创建贝塞尔曲线路径
         const midX = (fromX + toX) / 2;
@@ -307,7 +336,7 @@ export class NodeView {
     }
     
     // 更新节点
-    updateNode(id, name, dependencies) {
+    updateNode(id, name, dependencies, channels = null) {
         if (!this.nodes.has(id)) {
             return;
         }
@@ -315,6 +344,7 @@ export class NodeView {
         const node = this.nodes.get(id);
         node.name = name;
         node.dependencies = dependencies;
+        if (channels) node.channels = channels;
         
         const title = node.element.querySelector('.node-title');
         if (title) {
@@ -391,6 +421,10 @@ export class NodeView {
     // 设置节点双击回调
     setNodeDoubleClickCallback(callback) {
         this.nodeDoubleClickCallback = callback;
+    }
+
+    setWireCallback(callback) {
+        this.wireCallback = callback;
     }
     
     // 清空所有节点

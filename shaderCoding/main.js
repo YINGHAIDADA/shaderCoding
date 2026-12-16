@@ -1,27 +1,96 @@
 // 主应用程序
-import { WebGLRenderer } from './renderer.js?v=20261217b';
-import { CodeEditor } from './editor.js?v=20261217b';
-import { TabManager } from './tabs.js?v=20261217b';
-import { NodeView } from './nodeview.js?v=20261217b';
+import { WebGLRenderer } from './renderer.js?v=20261217c';
+import { CodeEditor } from './editor.js?v=20261217c';
+import { TabManager } from './tabs.js?v=20261217c';
+import { NodeView } from './nodeview.js?v=20261217c';
 
 function emptyChannel() {
-    return { type: 'none', id: null, wrap: 'clamp', filter: 'linear', imageUrl: null };
+    return {
+        type: 'none',
+        id: null,
+        wrap: 'clamp',
+        filter: 'linear',
+        imageUrl: null,
+        textureId: null,
+        cubemapId: null,
+        faces: null
+    };
 }
 
 function channelsFromIds(ids) {
     const channels = [0, 1, 2, 3].map(() => emptyChannel());
     ids.slice(0, 4).forEach((id, index) => {
         if (!id) return;
-        channels[index] = { type: 'buffer', id, wrap: 'clamp', filter: 'linear', imageUrl: null };
+        channels[index] = {
+            type: 'buffer',
+            id,
+            wrap: 'clamp',
+            filter: 'linear',
+            imageUrl: null,
+            textureId: null,
+            cubemapId: null,
+            faces: null
+        };
     });
     return channels;
+}
+
+function letterSlot(value) {
+    const compact = String(value || '').toLowerCase().replace(/[\s_]/g, '');
+    const match = compact.match(/^buffer([abcd])$/);
+    if (!match) return -1;
+    return 'abcd'.indexOf(match[1]);
+}
+
+function channelsFromSlots(slots) {
+    const channels = [0, 1, 2, 3].map(() => emptyChannel());
+    for (let index = 0; index < 4; index++) {
+        if (!slots[index]) continue;
+        channels[index] = {
+            type: 'buffer',
+            id: slots[index],
+            wrap: 'clamp',
+            filter: 'linear',
+            imageUrl: null,
+            textureId: null,
+            cubemapId: null,
+            faces: null
+        };
+    }
+    return channels;
+}
+
+function inferSharedChannels(records, idOf) {
+    const slots = [null, null, null, null];
+    const rest = [];
+    records.forEach((buffer) => {
+        const id = buffer.id || idOf(buffer.name);
+        if (id === 'common' || id === 'main') return;
+        const named = letterSlot(buffer.name);
+        const fromId = letterSlot(id);
+        const index = named >= 0 ? named : fromId;
+        if (index >= 0 && !slots[index]) slots[index] = id;
+        else rest.push(id);
+    });
+    rest.forEach((id) => {
+        const empty = slots.findIndex((slot) => !slot);
+        if (empty >= 0) slots[empty] = id;
+    });
+    return channelsFromSlots(slots);
+}
+
+function cloneChannels(channels) {
+    return channels.map((channel) => ({
+        ...channel,
+        faces: channel.faces ? channel.faces.slice() : null
+    }));
 }
 
 function normalizeChannels(channels) {
     if (!Array.isArray(channels)) return null;
     return [0, 1, 2, 3].map((index) => {
         const src = channels[index] || {};
-        const type = src.type === 'buffer' || src.type === 'image' || src.type === 'keyboard'
+        const type = src.type === 'buffer' || src.type === 'image' || src.type === 'keyboard' || src.type === 'cubemap'
             ? src.type
             : 'none';
         return {
@@ -29,7 +98,10 @@ function normalizeChannels(channels) {
             id: src.id || null,
             wrap: src.wrap === 'repeat' ? 'repeat' : 'clamp',
             filter: src.filter === 'nearest' ? 'nearest' : 'linear',
-            imageUrl: src.imageUrl || null
+            imageUrl: src.imageUrl || null,
+            textureId: src.textureId || null,
+            cubemapId: src.cubemapId || null,
+            faces: Array.isArray(src.faces) ? src.faces.slice(0, 6) : null
         };
     });
 }
@@ -71,6 +143,10 @@ class ShaderApp {
         this.exportName = document.getElementById('exportName');
         this.newBufferName = document.getElementById('newBufferName');
         this.channelFile = document.getElementById('channelFile');
+        this.cubemapFile = document.getElementById('cubemapFile');
+        this.stepBtn = document.getElementById('stepBtn');
+        this.shotBtn = document.getElementById('shotBtn');
+        this.fullBtn = document.getElementById('fullBtn');
 
         this.fpsDisplay = document.getElementById('fpsDisplay');
         this.timeDisplay = document.getElementById('timeDisplay');
@@ -101,6 +177,8 @@ class ShaderApp {
         this.nodeView = null;
 
         this.buffers = new Map();
+        this.textures = [];
+        this.cubemaps = [];
         this.isNodeView = false;
         this.autoCompileEnabled = true;
         this.compileTimeout = null;
@@ -135,6 +213,7 @@ class ShaderApp {
             if (this.isNodeView) this.toggleView();
             this.tabManager.switchTab(id);
         });
+        this.nodeView.setWireCallback((fromId, toId, slot) => this.connectChannel(fromId, toId, slot));
 
         this.buildChannelRows();
         this.setupEventListeners();
@@ -238,6 +317,15 @@ class ShaderApp {
             event.target.value = '';
             if (file) this.loadChannelImage(this.pendingChannelSlot, file);
         });
+        this.cubemapFile.addEventListener('change', (event) => {
+            const files = Array.from(event.target.files || []);
+            event.target.value = '';
+            if (files.length) this.loadChannelCubemap(this.pendingChannelSlot, files);
+        });
+        this.stepBtn.addEventListener('click', () => this.stepFrame());
+        this.shotBtn.addEventListener('click', () => this.captureFrame());
+        this.fullBtn.addEventListener('click', () => this.togglePreviewFullscreen());
+        this.renderer.setCaptureCallback((url) => this.downloadCapture(url));
 
         window.addEventListener('keydown', (event) => {
             if (event.code !== 'Space' || event.repeat) return;
@@ -263,9 +351,11 @@ class ShaderApp {
                     <option value="none">NONE</option>
                     <option value="buffer">BUFFER</option>
                     <option value="image">IMAGE</option>
+                    <option value="cubemap">CUBE</option>
                     <option value="keyboard">KEY</option>
                 </select>
                 <select class="retro-select channel-buffer" data-slot="${slot}"></select>
+                <select class="retro-select channel-texture" data-slot="${slot}"></select>
                 <button type="button" class="retro-btn retro-btn-gray channel-file-btn" data-slot="${slot}">FILE</button>
                 <select class="retro-select channel-wrap" data-slot="${slot}">
                     <option value="clamp">CLAMP</option>
@@ -280,9 +370,12 @@ class ShaderApp {
             row.querySelector('.channel-buffer').addEventListener('change', () => this.commitChannels());
             row.querySelector('.channel-wrap').addEventListener('change', () => this.commitChannels());
             row.querySelector('.channel-filter').addEventListener('change', () => this.commitChannels());
+            row.querySelector('.channel-texture').addEventListener('change', () => this.commitChannels());
             row.querySelector('.channel-file-btn').addEventListener('click', () => {
                 this.pendingChannelSlot = slot;
-                this.channelFile.click();
+                const type = row.querySelector('.channel-type').value;
+                if (type === 'cubemap') this.cubemapFile.click();
+                else this.channelFile.click();
             });
             this.channelRows.appendChild(row);
         }
@@ -379,7 +472,7 @@ class ShaderApp {
     ensureCommonBuffer() {
         if (this.buffers.has('common')) return;
         this.createBuffer('common', `// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。
-// #version 会被忽略，版本声明请放在具体 Buffer 顶部。
+// 版本声明写在具体 Buffer 顶部，这里的版本行会被去掉。
 `, [], {
             isCommon: true,
             activate: false
@@ -389,7 +482,10 @@ class ShaderApp {
     getCommonCode() {
         const common = this.buffers.get('common');
         if (!common || !common.code) return '';
-        return common.code.replace(/^\s*#version[^\n]*\n?/i, '').trim();
+        return common.code
+            .replace(/^\s*#version[^\n]*\n?/i, '')
+            .replace(/#version\b/gi, 'version')
+            .trim();
     }
 
     buildPrelude(body, hasPrecision) {
@@ -410,10 +506,6 @@ class ShaderApp {
             ['iChannelTime', 'uniform float iChannelTime[4];'],
             ['iChannelResolution', 'uniform vec3 iChannelResolution[4];'],
             ['iMouse', 'uniform vec4 iMouse;'],
-            ['iChannel0', 'uniform sampler2D iChannel0;'],
-            ['iChannel1', 'uniform sampler2D iChannel1;'],
-            ['iChannel2', 'uniform sampler2D iChannel2;'],
-            ['iChannel3', 'uniform sampler2D iChannel3;'],
             ['iDate', 'uniform vec4 iDate;'],
             ['iSampleRate', 'uniform float iSampleRate;']
         ];
@@ -421,6 +513,13 @@ class ShaderApp {
             const pattern = new RegExp(`\\buniform\\b[^;]*\\b${name}\\b`);
             if (!pattern.test(body)) lines.push(declaration);
         });
+        for (let index = 0; index < 4; index++) {
+            const name = `iChannel${index}`;
+            const declared = new RegExp(`\\buniform\\b[^;]*\\b${name}\\b`);
+            if (declared.test(body)) continue;
+            const cube = new RegExp(`\\bsamplerCube\\s+${name}\\b`).test(body);
+            lines.push(cube ? `uniform samplerCube ${name};` : `uniform sampler2D ${name};`);
+        }
         lines.push('void mainImage(out vec4 fragColor, in vec2 fragCoord);');
         lines.push('void main() {');
         lines.push('    vec4 color = vec4(0.0);');
@@ -526,7 +625,7 @@ class ShaderApp {
         };
         this.buffers.set(id, buffer);
         if (!isCommon) {
-            this.nodeView.createNode(id, name, depIds);
+            this.nodeView.createNode(id, name, depIds, null, channels);
             if (id !== 'main') {
                 const [width, height] = this.renderer.resolveSize(resolution);
                 this.renderer.createRenderBuffer(id, width, height);
@@ -805,6 +904,7 @@ class ShaderApp {
             const channel = buffer.channels[slot] || emptyChannel();
             const typeSelect = row.querySelector('.channel-type');
             const bufferSelect = row.querySelector('.channel-buffer');
+            const textureSelect = row.querySelector('.channel-texture');
             const fileButton = row.querySelector('.channel-file-btn');
             typeSelect.value = channel.type;
             bufferSelect.innerHTML = '';
@@ -814,16 +914,30 @@ class ShaderApp {
                 option.textContent = item.name;
                 bufferSelect.appendChild(option);
             });
-            if (channel.id && !options.some((item) => item.id === channel.id)) {
+            if (channel.id && channel.type === 'buffer' && !options.some((item) => item.id === channel.id)) {
                 const option = document.createElement('option');
                 option.value = channel.id;
                 option.textContent = channel.id;
                 bufferSelect.appendChild(option);
             }
-            if (channel.id) bufferSelect.value = channel.id;
+            if (channel.type === 'buffer' && channel.id) bufferSelect.value = channel.id;
+            textureSelect.innerHTML = '';
+            this.textures.forEach((texture) => {
+                const option = document.createElement('option');
+                option.value = texture.id;
+                option.textContent = texture.name;
+                textureSelect.appendChild(option);
+            });
+            if (channel.textureId) textureSelect.value = channel.textureId;
             bufferSelect.hidden = channel.type !== 'buffer';
-            fileButton.hidden = channel.type !== 'image';
-            fileButton.textContent = channel.imageUrl ? 'IMG' : 'FILE';
+            textureSelect.hidden = channel.type !== 'image';
+            fileButton.hidden = channel.type !== 'image' && channel.type !== 'cubemap';
+            if (channel.type === 'cubemap') {
+                const count = channel.faces && channel.faces.length === 6 ? 6 : 0;
+                fileButton.textContent = count === 6 ? 'CUBE' : '6 IMG';
+            } else {
+                fileButton.textContent = this.channelImageUrl(channel) ? 'IMG' : 'FILE';
+            }
             row.querySelector('.channel-wrap').value = channel.wrap;
             row.querySelector('.channel-filter').value = channel.filter;
         });
@@ -841,12 +955,16 @@ class ShaderApp {
             const slot = Number(row.dataset.slot);
             const previous = buffer.channels[slot] || emptyChannel();
             const type = row.querySelector('.channel-type').value;
+            const textureId = type === 'image' ? (row.querySelector('.channel-texture').value || previous.textureId) : previous.textureId;
             buffer.channels[slot] = {
                 type,
                 id: type === 'buffer' ? row.querySelector('.channel-buffer').value : previous.id,
                 wrap: row.querySelector('.channel-wrap').value === 'repeat' ? 'repeat' : 'clamp',
                 filter: row.querySelector('.channel-filter').value === 'nearest' ? 'nearest' : 'linear',
-                imageUrl: previous.imageUrl
+                imageUrl: previous.imageUrl,
+                textureId,
+                cubemapId: previous.cubemapId,
+                faces: previous.faces
             };
         });
         this.applyPassConfig(buffer);
@@ -873,11 +991,18 @@ class ShaderApp {
         if (!buffer || buffer.isCommon) return;
         const reader = new FileReader();
         reader.onload = () => {
+            const texture = {
+                id: 'tex_' + Date.now().toString(36),
+                name: file.name.replace(/\.[^.]+$/, '') || 'image',
+                imageUrl: reader.result
+            };
+            this.textures.push(texture);
             const channel = buffer.channels[slot] || emptyChannel();
             channel.type = 'image';
-            channel.imageUrl = reader.result;
+            channel.textureId = texture.id;
+            channel.imageUrl = texture.imageUrl;
             buffer.channels[slot] = channel;
-            this.renderer.ensureImage(channel.imageUrl).catch((error) => {
+            this.renderer.ensureImage(texture.imageUrl).catch((error) => {
                 this.showCompileStatus('图片失败', 'error');
                 console.error(error);
             });
@@ -887,7 +1012,90 @@ class ShaderApp {
         reader.readAsDataURL(file);
     }
 
+    loadChannelCubemap(slot, files) {
+        const buffer = this.activeBuffer();
+        if (!buffer || buffer.isCommon) return;
+        const selected = files.slice(0, 6);
+        if (selected.length < 6) {
+            this.showCompileStatus('需要 6 张面', 'error');
+            return;
+        }
+        Promise.all(selected.map((file) => new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+        }))).then((faces) => {
+            const cube = {
+                id: 'cube_' + Date.now().toString(36),
+                name: 'cubemap',
+                faces
+            };
+            this.cubemaps.push(cube);
+            const channel = buffer.channels[slot] || emptyChannel();
+            channel.type = 'cubemap';
+            channel.cubemapId = cube.id;
+            channel.faces = faces;
+            buffer.channels[slot] = channel;
+            return this.renderer.ensureCubemap(cube.id, faces);
+        }).then(() => {
+            this.applyPassConfig(buffer);
+            this.renderChannelPanel(buffer);
+        }).catch((error) => {
+            this.showCompileStatus('立方体失败', 'error');
+            console.error(error);
+        });
+    }
+
+    connectChannel(fromId, toId, slot) {
+        const buffer = this.buffers.get(toId);
+        if (!buffer || buffer.isCommon || !buffer.channels || slot < 0 || slot > 3) return;
+        const previous = buffer.channels[slot] || emptyChannel();
+        buffer.channels[slot] = {
+            ...previous,
+            type: 'buffer',
+            id: fromId
+        };
+        this.applyPassConfig(buffer);
+        if (this.activeBuffer() && this.activeBuffer().id === toId) {
+            this.renderChannelPanel(buffer);
+        }
+    }
+
+    stepFrame() {
+        if (!this.renderer.isPaused) {
+            this.showCompileStatus('先暂停', 'error');
+            return;
+        }
+        this.renderer.stepFrame();
+    }
+
+    captureFrame() {
+        this.renderer.requestCapture();
+    }
+
+    downloadCapture(url) {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = (this.exportName.value || 'shader-frame').replace(/\.json$/, '') + '.png';
+        link.click();
+        this.showCompileStatus('SHOT', 'success');
+    }
+
+    togglePreviewFullscreen() {
+        this.previewFullscreen = !this.previewFullscreen;
+        document.body.classList.toggle('preview-fullscreen', this.previewFullscreen);
+        this.fullBtn.textContent = this.previewFullscreen ? 'EXIT' : 'FULL';
+        requestAnimationFrame(() => this.renderer.resizeCanvas());
+    }
+
     applyPassConfig(buffer) {
+        buffer.channels.forEach((channel) => {
+            if (channel.type === 'image') {
+                const url = this.channelImageUrl(channel);
+                if (url) channel.imageUrl = url;
+            }
+        });
         const depIds = buffer.channels
             .filter((channel) => channel.type === 'buffer' && channel.id)
             .map((channel) => channel.id);
@@ -899,16 +1107,30 @@ class ShaderApp {
             const [width, height] = this.renderer.resolveSize(resolution);
             this.renderer.resizeRenderBuffer(buffer.id, width, height);
         }
-        this.nodeView.updateNode(buffer.id, buffer.name, depIds);
+        this.nodeView.updateNode(buffer.id, buffer.name, depIds, buffer.channels);
         this.preloadChannelImages(buffer);
+    }
+
+    channelImageUrl(channel) {
+        if (channel.textureId) {
+            const texture = this.textures.find((item) => item.id === channel.textureId);
+            if (texture && texture.imageUrl) return texture.imageUrl;
+        }
+        return channel.imageUrl || null;
     }
 
     preloadChannelImages(buffer) {
         buffer.channels.forEach((channel) => {
-            if (channel.type === 'image' && channel.imageUrl) {
-                this.renderer.ensureImage(channel.imageUrl).catch((error) => {
-                    console.error(error);
-                });
+            if (channel.type === 'image') {
+                const url = this.channelImageUrl(channel);
+                if (url) this.renderer.ensureImage(url).catch((error) => console.error(error));
+            }
+            if (channel.type === 'cubemap' && channel.cubemapId) {
+                const cube = this.cubemaps.find((item) => item.id === channel.cubemapId);
+                const faces = cube ? cube.faces : channel.faces;
+                if (faces && faces.length === 6) {
+                    this.renderer.ensureCubemap(channel.cubemapId, faces).catch((error) => console.error(error));
+                }
             }
         });
     }
@@ -919,8 +1141,10 @@ class ShaderApp {
 
     projectData() {
         return {
-            version: '1.1',
+            version: '1.2',
             buffers: Array.from(this.buffers.values()),
+            textures: this.textures,
+            cubemaps: this.cubemaps,
             layout: this.layoutData()
         };
     }
@@ -950,7 +1174,7 @@ class ShaderApp {
             if (!data) return;
             const project = JSON.parse(data);
             if (project.buffers && project.buffers.length > 0) {
-                this.loadProjectBuffers(project.buffers);
+                this.loadProjectBuffers(project.buffers, project.textures, project.cubemaps);
             }
             this.pendingProjectLayout = project.layout || null;
         } catch (error) {
@@ -958,7 +1182,23 @@ class ShaderApp {
         }
     }
 
-    loadProjectBuffers(records) {
+    loadProjectBuffers(records, textures, cubemaps) {
+        this.textures = Array.isArray(textures) ? textures.map((texture) => ({
+            id: texture.id,
+            name: texture.name || texture.id,
+            imageUrl: texture.imageUrl || null
+        })).filter((texture) => texture.id && texture.imageUrl) : [];
+        this.cubemaps = Array.isArray(cubemaps) ? cubemaps.map((cube) => ({
+            id: cube.id,
+            name: cube.name || cube.id,
+            faces: Array.isArray(cube.faces) ? cube.faces.slice(0, 6) : []
+        })).filter((cube) => cube.id && cube.faces.length === 6) : [];
+        this.textures.forEach((texture) => {
+            this.renderer.ensureImage(texture.imageUrl).catch((error) => console.error(error));
+        });
+        this.cubemaps.forEach((cube) => {
+            this.renderer.ensureCubemap(cube.id, cube.faces).catch((error) => console.error(error));
+        });
         this.buffers.clear();
         this.tabManager.clear();
         this.nodeView.clear();
@@ -972,9 +1212,7 @@ class ShaderApp {
         }
 
         const list = records || [];
-        const passIds = list
-            .map((buffer) => buffer.id || this.bufferId(buffer.name))
-            .filter((id) => id !== 'common' && id !== 'main');
+        const sharedChannels = inferSharedChannels(list, (name) => this.bufferId(name));
 
         list.forEach((buffer) => {
             const id = buffer.id || this.bufferId(buffer.name);
@@ -983,7 +1221,7 @@ class ShaderApp {
                 const deps = buffer.dependencies || [];
                 channels = deps.length > 0
                     ? channelsFromIds(deps)
-                    : channelsFromIds(passIds.filter((passId) => passId !== id));
+                    : cloneChannels(sharedChannels);
             }
             this.createBuffer(buffer.name, buffer.code, buffer.dependencies || [], {
                 channels,
@@ -1093,7 +1331,14 @@ class ShaderApp {
             try {
                 const data = JSON.parse(event.target.result);
                 if (!data.buffers) throw new Error('缺少 buffers');
-                this.loadProjectBuffers(data.buffers);
+                this.loadProjectBuffers(data.buffers, data.textures, data.cubemaps);
+                if (data.layout && data.layout.renderScale) {
+                    const scale = String(data.layout.renderScale);
+                    if (this.renderScaleSelect.querySelector(`option[value="${scale}"]`)) {
+                        this.renderScaleSelect.value = scale;
+                        this.renderer.setRenderScale(parseFloat(scale));
+                    }
+                }
                 this.showCompileStatus('IMPORTED', 'success');
             } catch (error) {
                 this.showCompileStatus('IMPORT FAIL', 'error');

@@ -35,6 +35,12 @@ export class WebGLRenderer {
         this.renderScale = 1;
         this.sampleRate = 44100;
         this.blackTexture = null;
+        this.blackCube = null;
+        this.cubeTextures = new Map();
+        this.cubeLoads = new Map();
+        this.captureRequested = false;
+        this.captureCallback = null;
+        this.stepOnce = false;
         this.keyboardTexture = null;
         this.keyDown = new Uint8Array(256);
         this.keyToggle = new Uint8Array(256);
@@ -79,6 +85,7 @@ export class WebGLRenderer {
             gl.disable(gl.BLEND);
             this.createQuad();
             this.blackTexture = this.createSolidTexture(0, 0, 0, 255);
+            this.blackCube = this.createBlackCube();
             this.createKeyboardTexture();
             this.resizeCanvas();
 
@@ -117,6 +124,40 @@ export class WebGLRenderer {
             new Uint8Array([r, g, b, a])
         );
         return texture;
+    }
+
+    createBlackCube() {
+        const gl = this.gl;
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture);
+        const pixel = new Uint8Array([0, 0, 0, 255]);
+        for (let face = 0; face < 6; face++) {
+            gl.texImage2D(
+                gl.TEXTURE_CUBE_MAP_POSITIVE_X + face,
+                0,
+                gl.RGBA,
+                1,
+                1,
+                0,
+                gl.RGBA,
+                gl.UNSIGNED_BYTE,
+                pixel
+            );
+        }
+        this.setCubeComplete(texture);
+        return texture;
+    }
+
+    setCubeComplete(texture) {
+        const gl = this.gl;
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture);
+        gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        if (this.isWebGL2) {
+            gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+        }
     }
 
     setTextureComplete(texture) {
@@ -312,6 +353,10 @@ void main() {
             this.timeDelta = Math.max(0, nextTime - this.currentTime);
             this.currentTime = nextTime;
             this.frameCount++;
+        } else if (this.stepOnce) {
+            this.timeDelta = 0;
+            this.frameCount++;
+            this.stepOnce = false;
         } else {
             this.timeDelta = 0;
         }
@@ -339,6 +384,7 @@ void main() {
             );
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             this.copyScreenHistory();
+            this.consumeCapture();
         }
 
         if (this.renderCallback) {
@@ -421,6 +467,10 @@ void main() {
                 return { width: buffer.width, height: buffer.height, time: this.currentTime };
             }
         }
+        if (slot.type === "cubemap" && slot.cubemapId && this.cubeTextures.has(slot.cubemapId)) {
+            const cube = this.cubeTextures.get(slot.cubemapId);
+            return { width: cube.width, height: cube.height, time: 0 };
+        }
         if (slot.type === "image" && slot.imageUrl && this.imageTextures.has(slot.imageUrl)) {
             const image = this.imageTextures.get(slot.imageUrl);
             return { width: image.width, height: image.height, time: 0 };
@@ -436,6 +486,7 @@ void main() {
         for (let i = 0; i < 4; i++) {
             const slot = channels[i] || { type: "none" };
             let texture = this.blackTexture;
+            let target = gl.TEXTURE_2D;
             let wrap = slot.wrap === "repeat" ? "repeat" : "clamp";
             let filter = slot.filter === "nearest" ? "nearest" : "linear";
             let width = 1;
@@ -471,6 +522,16 @@ void main() {
                 width = 256;
                 height = 3;
                 filter = "nearest";
+            } else if (slot.type === "cubemap") {
+                target = gl.TEXTURE_CUBE_MAP;
+                texture = this.blackCube;
+                wrap = "clamp";
+                const cube = slot.cubemapId ? this.cubeTextures.get(slot.cubemapId) : null;
+                if (cube) {
+                    texture = cube.texture;
+                    width = cube.width;
+                    height = cube.height;
+                }
             }
 
             if (!this.isWebGL2 && wrap === "repeat" && (!this.isPowerOfTwo(width) || !this.isPowerOfTwo(height))) {
@@ -478,7 +539,13 @@ void main() {
             }
 
             gl.activeTexture(gl.TEXTURE0 + i);
-            gl.bindTexture(gl.TEXTURE_2D, texture);
+            if (target === gl.TEXTURE_CUBE_MAP) {
+                gl.bindTexture(gl.TEXTURE_2D, null);
+                gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture);
+            } else {
+                gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+                gl.bindTexture(gl.TEXTURE_2D, texture);
+            }
             this.applySampler(i, wrap, filter);
         }
     }
@@ -979,6 +1046,73 @@ void main() {
         return pending;
     }
 
+    ensureCubemap(id, faces) {
+        if (!id || !faces || faces.length < 6) return Promise.resolve(null);
+        if (this.cubeTextures.has(id)) return Promise.resolve(this.cubeTextures.get(id));
+        if (this.cubeLoads.has(id)) return this.cubeLoads.get(id);
+        const pending = Promise.all(faces.slice(0, 6).map((url) => new Promise((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve(image);
+            image.onerror = () => reject(new Error("立方体贴图加载失败"));
+            image.src = url;
+        }))).then((images) => {
+            const gl = this.gl;
+            const texture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            images.forEach((image, face) => {
+                gl.texImage2D(
+                    gl.TEXTURE_CUBE_MAP_POSITIVE_X + face,
+                    0,
+                    gl.RGBA,
+                    gl.RGBA,
+                    gl.UNSIGNED_BYTE,
+                    image
+                );
+            });
+            this.setCubeComplete(texture);
+            const record = {
+                texture,
+                width: images[0].naturalWidth || images[0].width,
+                height: images[0].naturalHeight || images[0].height
+            };
+            this.cubeTextures.set(id, record);
+            return record;
+        });
+        this.cubeLoads.set(id, pending);
+        pending.catch(() => this.cubeLoads.delete(id));
+        return pending;
+    }
+
+    stepFrame() {
+        if (!this.gl) return;
+        this.stepOnce = true;
+        const wasRunning = this.isRunning;
+        if (!wasRunning) this.isRunning = true;
+        this.render();
+        if (!wasRunning) this.isRunning = false;
+    }
+
+    requestCapture() {
+        this.captureRequested = true;
+        if (!this.isRunning) this.render();
+    }
+
+    consumeCapture() {
+        if (!this.captureRequested) return;
+        this.captureRequested = false;
+        try {
+            const url = this.canvas.toDataURL("image/png");
+            if (this.captureCallback) this.captureCallback(url);
+        } catch (error) {
+            console.error("截图失败:", error);
+        }
+    }
+
+    setCaptureCallback(callback) {
+        this.captureCallback = callback;
+    }
+
     setErrorCallback(callback) {
         this.errorCallback = callback;
     }
@@ -995,6 +1129,8 @@ void main() {
         for (const buffer of this.buffers.values()) gl.deleteBuffer(buffer);
         for (const name of Array.from(this.renderBuffers.keys())) this.deleteRenderBuffer(name);
         if (this.blackTexture) gl.deleteTexture(this.blackTexture);
+        if (this.blackCube) gl.deleteTexture(this.blackCube);
+        for (const cube of this.cubeTextures.values()) gl.deleteTexture(cube.texture);
         if (this.keyboardTexture) gl.deleteTexture(this.keyboardTexture);
         if (this.screenPrev) gl.deleteTexture(this.screenPrev);
         for (const image of this.imageTextures.values()) gl.deleteTexture(image.texture);
