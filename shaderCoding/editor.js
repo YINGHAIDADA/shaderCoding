@@ -5,6 +5,7 @@ export class CodeEditor {
         this.editor = null;
         this.errorLines = [];
         this.changeCallback = null;
+        this.compileCallback = null;
         this.resizeObserver = null;
         
         this.init();
@@ -42,6 +43,12 @@ export class CodeEditor {
                 },
                 'Ctrl-/': (cm) => {
                     this.toggleComment(cm);
+                },
+                'Ctrl-Enter': () => {
+                    if (this.compileCallback) this.compileCallback();
+                },
+                'Cmd-Enter': () => {
+                    if (this.compileCallback) this.compileCallback();
                 }
             }
         });
@@ -67,37 +74,20 @@ export class CodeEditor {
             
             this.resizeObserver = new ResizeObserver((entries) => {
                 for (const entry of entries) {
-                    // 检查容器是否可见（width 和 height 都大于 0）
                     const width = entry.contentRect.width;
                     const height = entry.contentRect.height;
-                    
-                    console.log(`ResizeObserver 检测到尺寸变化: ${width}x${height}`);
-                    
                     if (width > 0 && height > 0) {
-                        // 清除之前的定时器
                         if (refreshTimeout) {
                             clearTimeout(refreshTimeout);
                         }
-                        
-                        // 使用防抖，在尺寸变化停止后刷新
                         refreshTimeout = setTimeout(() => {
-                            console.log('ResizeObserver 执行刷新');
                             this.refresh();
-                        }, 100);
+                        }, 50);
                     }
                 }
             });
-            
-            // 观察实际的 CodeMirror 元素
-            const codeMirrorElement = this.container.querySelector('.CodeMirror');
-            if (codeMirrorElement) {
-                this.resizeObserver.observe(codeMirrorElement);
-                console.log('ResizeObserver 已启动，监听 CodeMirror 元素尺寸变化');
-            } else {
-                // 如果 CodeMirror 元素还没创建，观察容器
-                this.resizeObserver.observe(this.container);
-                console.log('ResizeObserver 已启动，监听编辑器容器尺寸变化');
-            }
+
+            this.resizeObserver.observe(this.container);
         } else {
             console.warn('浏览器不支持 ResizeObserver');
         }
@@ -175,6 +165,19 @@ export class CodeEditor {
         return errors;
     }
     
+    lineCount() {
+        return this.editor.lineCount();
+    }
+
+    showErrorLines(errors) {
+        this.clearErrorLines();
+        errors.forEach(error => {
+            if (error.line > 0) {
+                this.highlightErrorLine(error.line);
+            }
+        });
+    }
+
     // 显示shader错误
     showShaderError(errorMessage) {
         this.clearErrorLines();
@@ -242,72 +245,15 @@ export class CodeEditor {
     setChangeCallback(callback) {
         this.changeCallback = callback;
     }
+
+    setCompileCallback(callback) {
+        this.compileCallback = callback;
+    }
     
-    // 刷新编辑器
+    // 刷新编辑器，高度由外层网格决定
     refresh() {
-        console.log('调用 editor.refresh()');
-        
-        // 先刷新 CodeMirror，让它重新计算布局
+        if (!this.editor) return;
         this.editor.refresh();
-        
-        // 等待两帧以确保 flex 布局完全完成（特别是从 display:none 切换时）
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                const codeMirrorElement = this.container.querySelector('.CodeMirror');
-                const scrollElement = this.container.querySelector('.CodeMirror-scroll');
-                
-                if (codeMirrorElement && scrollElement) {
-                    // 计算编辑器应该占用的高度
-                    const parent = this.container.parentElement; // editorContainer
-                    const tabsContainer = document.getElementById('tabsContainer');
-                    
-                    if (!parent || !tabsContainer) {
-                        console.warn('找不到父容器或标签页容器');
-                        return;
-                    }
-                    
-                    // 正确计算高度：editorContainer 高度 - tabsContainer 高度
-                    const parentHeight = parent.clientHeight;
-                    const tabsHeight = tabsContainer.clientHeight;
-                    const availableHeight = parentHeight - tabsHeight;
-                    
-                    console.log(`计算高度: editorContainer(${parentHeight}px) - tabs(${tabsHeight}px) = ${availableHeight}px`);
-                    
-                    // 如果计算出的高度为 0 或负数，跳过刷新
-                    if (availableHeight <= 0) {
-                        console.warn('可用高度无效，跳过刷新');
-                        return;
-                    }
-                    
-                    // 首先重置 editorWrapper 的高度，让它使用 flex
-                    this.container.style.height = '';
-                    
-                    // 强制 CodeMirror 使用计算出的精确高度
-                    codeMirrorElement.style.setProperty('height', availableHeight + 'px', 'important');
-                    scrollElement.style.setProperty('height', availableHeight + 'px', 'important');
-                    scrollElement.style.setProperty('max-height', availableHeight + 'px', 'important');
-                    
-                    // 强制重排
-                    void scrollElement.offsetHeight;
-                    
-                    // 再次刷新 CodeMirror
-                    this.editor.refresh();
-                    
-                    // 验证滚动条状态
-                    requestAnimationFrame(() => {
-                        const scrollHeight = scrollElement.scrollHeight;
-                        const clientHeight = scrollElement.clientHeight;
-                        console.log(`验证 - clientHeight: ${clientHeight}px, scrollHeight: ${scrollHeight}px`);
-                        
-                        if (clientHeight < scrollHeight) {
-                            console.log('✓ 滚动条正常显示');
-                        } else {
-                            console.warn('⚠ 滚动条未显示');
-                        }
-                    });
-                }
-            });
-        });
     }
     
     // 聚焦编辑器

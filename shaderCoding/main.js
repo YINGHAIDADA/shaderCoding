@@ -1,13 +1,56 @@
 // 主应用程序
-import { WebGLRenderer } from './renderer.js';
-import { CodeEditor } from './editor.js';
-import { TabManager } from './tabs.js';
-import { NodeView } from './nodeview.js';
+import { WebGLRenderer } from './renderer.js?v=20261217b';
+import { CodeEditor } from './editor.js?v=20261217b';
+import { TabManager } from './tabs.js?v=20261217b';
+import { NodeView } from './nodeview.js?v=20261217b';
+
+function emptyChannel() {
+    return { type: 'none', id: null, wrap: 'clamp', filter: 'linear', imageUrl: null };
+}
+
+function channelsFromIds(ids) {
+    const channels = [0, 1, 2, 3].map(() => emptyChannel());
+    ids.slice(0, 4).forEach((id, index) => {
+        if (!id) return;
+        channels[index] = { type: 'buffer', id, wrap: 'clamp', filter: 'linear', imageUrl: null };
+    });
+    return channels;
+}
+
+function normalizeChannels(channels) {
+    if (!Array.isArray(channels)) return null;
+    return [0, 1, 2, 3].map((index) => {
+        const src = channels[index] || {};
+        const type = src.type === 'buffer' || src.type === 'image' || src.type === 'keyboard'
+            ? src.type
+            : 'none';
+        return {
+            type,
+            id: src.id || null,
+            wrap: src.wrap === 'repeat' ? 'repeat' : 'clamp',
+            filter: src.filter === 'nearest' ? 'nearest' : 'linear',
+            imageUrl: src.imageUrl || null
+        };
+    });
+}
+
+function normalizeResolution(resolution) {
+    if (!resolution || !resolution.width || !resolution.height) return null;
+    const width = Math.max(1, Math.min(2048, Math.floor(Number(resolution.width))));
+    const height = Math.max(1, Math.min(2048, Math.floor(Number(resolution.height))));
+    if (!width || !height) return null;
+    return { width, height };
+}
+
+function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+}
 
 class ShaderApp {
     constructor() {
-        // DOM元素
         this.canvas = document.getElementById('glCanvas');
+        this.stage = document.getElementById('canvasStage');
+        this.workspace = document.getElementById('workspace');
         this.editorWrapper = document.getElementById('editorWrapper');
         this.tabsContainer = document.getElementById('tabsContainer');
         this.nodeViewContainer = document.getElementById('nodeViewContainer');
@@ -16,22 +59,32 @@ class ShaderApp {
         this.canvasContainer = document.getElementById('canvasContainer');
         this.editorContainer = document.getElementById('editorContainer');
         this.resizer = document.getElementById('resizer');
-        
-        // 信息显示元素
+        this.channelRows = document.getElementById('channelRows');
+        this.channelPassName = document.getElementById('channelPassName');
+        this.bufferResControls = document.getElementById('bufferResControls');
+        this.bufferResMode = document.getElementById('bufferResMode');
+        this.bufferResW = document.getElementById('bufferResW');
+        this.bufferResH = document.getElementById('bufferResH');
+        this.errorDock = document.getElementById('errorDock');
+        this.timeSlider = document.getElementById('timeSlider');
+        this.timeReadout = document.getElementById('timeReadout');
+        this.exportName = document.getElementById('exportName');
+        this.newBufferName = document.getElementById('newBufferName');
+        this.channelFile = document.getElementById('channelFile');
+
         this.fpsDisplay = document.getElementById('fpsDisplay');
         this.timeDisplay = document.getElementById('timeDisplay');
         this.frameDisplay = document.getElementById('frameDisplay');
         this.resolutionDisplay = document.getElementById('resolutionDisplay');
-        this.errorOverlay = document.getElementById('errorOverlay');
         this.compileStatus = document.getElementById('compileStatus');
-        
-        // 按钮元素
+
         this.playBtn = document.getElementById('playBtn');
         this.pauseBtn = document.getElementById('pauseBtn');
         this.stopBtn = document.getElementById('stopBtn');
+        this.resetBtn = document.getElementById('resetBtn');
+        this.resetTimeBtn = document.getElementById('resetTimeBtn');
         this.compileBtn = document.getElementById('compileBtn');
         this.autoCompile = document.getElementById('autoCompile');
-        this.newBufferBtn = document.getElementById('newBufferBtn');
         this.toggleViewBtn = document.getElementById('toggleViewBtn');
         this.toggleCRTBtn = document.getElementById('toggleCRTBtn');
         this.toggleEditorBtn = document.getElementById('toggleEditorBtn');
@@ -40,14 +93,13 @@ class ShaderApp {
         this.importBtn = document.getElementById('importBtn');
         this.importFile = document.getElementById('importFile');
         this.aspectRatioSelect = document.getElementById('aspectRatioSelect');
-        
-        // 核心组件
+        this.renderScaleSelect = document.getElementById('renderScaleSelect');
+
         this.renderer = null;
         this.editor = null;
         this.tabManager = null;
         this.nodeView = null;
-        
-        // 状态
+
         this.buffers = new Map();
         this.isNodeView = false;
         this.autoCompileEnabled = true;
@@ -55,1110 +107,1010 @@ class ShaderApp {
         this.currentAspectRatio = '16:9';
         this.crtEnabled = true;
         this.editorVisible = true;
-        
+        this.splitRatio = 0.5;
+        this.timeScrubbing = false;
+        this.pendingChannelSlot = 0;
+        this.pendingProjectLayout = null;
+
         this.init();
     }
-    
-    // 初始化应用
+
     async init() {
-        // 初始化渲染器
         this.renderer = new WebGLRenderer(this.canvas);
-        this.renderer.setErrorCallback((error) => this.showError(error));
+        this.renderer.stage = this.stage;
+        this.renderer.setErrorCallback((error) => this.showErrorList([{ line: 0, message: error }], error));
         this.renderer.setRenderCallback((info) => this.updateInfo(info));
-        
-        // 初始化编辑器
+
         this.editor = new CodeEditor(this.editorWrapper);
         this.editor.setChangeCallback((content) => this.handleCodeChange(content));
-        
-        // 初始化标签页管理器
+        this.editor.setCompileCallback(() => this.compileCurrentShader());
+
         this.tabManager = new TabManager(this.tabsContainer);
-        this.tabManager.setTabChangeCallback((id, tab) => this.handleTabChange(id, tab));
-        this.tabManager.setTabCloseCallback((id, tab) => this.handleTabClose(id, tab));
-        
-        // 初始化节点视图
+        this.tabManager.setTabChangeCallback((id) => this.handleTabChange(id));
+        this.tabManager.setTabCloseCallback((id) => this.handleTabClose(id));
+
         this.nodeView = new NodeView(this.nodesWrapper, this.nodeViewSvg);
-        this.nodeView.setNodeClickCallback((id, node) => this.handleNodeClick(id, node));
-        this.nodeView.setNodeDoubleClickCallback((id, node) => this.handleNodeDoubleClick(id, node));
-        
-        // 设置事件监听
+        this.nodeView.setNodeClickCallback((id) => this.tabManager.switchTab(id));
+        this.nodeView.setNodeDoubleClickCallback((id) => {
+            if (this.isNodeView) this.toggleView();
+            this.tabManager.switchTab(id);
+        });
+
+        this.buildChannelRows();
         this.setupEventListeners();
-        
-        // 设置分隔条
         this.setupResizer();
-        
-        // 设置窗口大小监听
         this.setupWindowResize();
-        
-        // 创建默认缓存（异步加载）
+
         await this.createDefaultBuffer();
         this.ensureCommonBuffer();
-        
-        // 从LocalStorage加载
         this.loadFromStorage();
-        
-        // 加载CRT状态
         this.loadCRTState();
-        
-        // 加载编辑器显隐状态
         this.loadEditorState();
-        
-        // 延迟初始化，确保DOM已完全渲染
+        this.loadLayoutPreference();
+        this.applySplit();
+
         setTimeout(() => {
-            // 调整画布大小
             this.renderer.resizeCanvas();
-            
-            // 编译默认shader
-            if (this.buffers.has('main')) {
-                console.log('开始编译main shader...');
-                const buffer = this.buffers.get('main');
-                console.log('Main buffer code:', buffer.code.substring(0, 100) + '...');
+            this.editor.refresh();
+            if (this.buffers.has('main') && !this.renderer.program) {
                 const result = this.compileShader('main');
-                console.log('Main shader编译结果:', result);
-                
-                if (result.success) {
-                    console.log('Shader编译成功，准备启动渲染器');
-                    console.log('当前program:', this.renderer.program);
-                    console.log('画布尺寸:', this.canvas.width, 'x', this.canvas.height);
-                    
-                    // 启动渲染器
-                    this.renderer.start();
-                } else {
-                    console.error('Shader编译失败，无法启动渲染器');
-                }
-            } else {
-                console.warn('未找到main缓存！');
+                if (result.success) this.renderer.start();
+            } else if (this.renderer.program) {
+                this.renderer.start();
             }
-        }, 200);
-        
-        console.log('Shader应用初始化成功');
+        }, 50);
     }
-    
-    // 设置事件监听
+
+    bufferId(name) {
+        return String(name || '').toLowerCase().replace(/\s+/g, '_');
+    }
+
     setupEventListeners() {
-        // 播放控制
         this.playBtn.addEventListener('click', () => {
             this.renderer.start();
             this.updatePlayButtons();
         });
-        
         this.pauseBtn.addEventListener('click', () => {
-            if (this.renderer.isPaused) {
-                this.renderer.resume();
-            } else {
-                this.renderer.pause();
-            }
+            if (this.renderer.isPaused) this.renderer.resume();
+            else this.renderer.pause();
             this.updatePlayButtons();
         });
-        
         this.stopBtn.addEventListener('click', () => {
             this.renderer.stop();
             this.updatePlayButtons();
-            this.updateInfo({ fps: 0, time: 0, frame: 0 });
+            this.updateInfo({ fps: 0, time: 0, frame: 0, width: this.canvas.width, height: this.canvas.height });
         });
-        
-        // 编译
-        this.compileBtn.addEventListener('click', () => {
-            this.compileCurrentShader();
+        this.resetBtn.addEventListener('click', () => this.resetTime());
+        this.resetTimeBtn.addEventListener('click', () => this.resetTime());
+
+        this.compileBtn.addEventListener('click', () => this.compileCurrentShader());
+        this.autoCompile.addEventListener('change', (event) => {
+            this.autoCompileEnabled = event.target.checked;
         });
-        
-        this.autoCompile.addEventListener('change', (e) => {
-            this.autoCompileEnabled = e.target.checked;
-        });
-        
-        // 缓存管理
-        this.newBufferBtn.addEventListener('click', () => {
+
+        document.getElementById('newBufferForm').addEventListener('submit', (event) => {
+            event.preventDefault();
             this.createNewBuffer();
         });
-        
-        // 视图切换
-        this.toggleViewBtn.addEventListener('click', () => {
-            this.toggleView();
+        this.toggleViewBtn.addEventListener('click', () => this.toggleView());
+        this.toggleCRTBtn.addEventListener('click', () => this.toggleCRT());
+        this.toggleEditorBtn.addEventListener('click', () => this.toggleEditor());
+
+        this.saveBtn.addEventListener('click', () => this.saveToStorage());
+        this.exportBtn.addEventListener('click', () => this.exportProject());
+        this.importBtn.addEventListener('click', () => this.importFile.click());
+        this.importFile.addEventListener('change', (event) => {
+            this.importProject(event.target.files[0]);
         });
-        
-        // CRT效果切换
-        this.toggleCRTBtn.addEventListener('click', () => {
-            this.toggleCRT();
-        });
-        
-        // 编辑器显隐切换
-        this.toggleEditorBtn.addEventListener('click', () => {
-            this.toggleEditor();
-        });
-        
-        // 保存和导入导出
-        this.saveBtn.addEventListener('click', () => {
-            this.saveToStorage();
-        });
-        
-        this.exportBtn.addEventListener('click', () => {
-            this.exportProject();
-        });
-        
-        this.importBtn.addEventListener('click', () => {
-            this.importFile.click();
-        });
-        
-        this.importFile.addEventListener('change', (e) => {
-            this.importProject(e.target.files[0]);
-        });
-        
-        // 画布比例切换
-        this.aspectRatioSelect.addEventListener('change', (e) => {
-            this.currentAspectRatio = e.target.value;
+
+        this.aspectRatioSelect.addEventListener('change', (event) => {
+            this.currentAspectRatio = event.target.value;
             this.renderer.setAspectRatio(this.currentAspectRatio);
+            requestAnimationFrame(() => this.renderer.resizeCanvas());
             this.saveLayoutPreference();
         });
+        this.renderScaleSelect.addEventListener('change', () => {
+            this.renderer.setRenderScale(parseFloat(this.renderScaleSelect.value));
+            this.saveLayoutPreference();
+        });
+
+        this.timeSlider.addEventListener('pointerdown', () => {
+            this.timeScrubbing = true;
+        });
+        this.timeSlider.addEventListener('input', () => {
+            this.timeScrubbing = true;
+            const value = parseFloat(this.timeSlider.value);
+            this.renderer.setTime(value);
+            this.timeReadout.textContent = value.toFixed(2);
+            this.timeDisplay.textContent = value.toFixed(2);
+        });
+        const endScrub = () => {
+            this.timeScrubbing = false;
+        };
+        this.timeSlider.addEventListener('change', endScrub);
+        window.addEventListener('pointerup', endScrub);
+
+        this.bufferResMode.addEventListener('change', () => this.commitBufferResolution());
+        this.bufferResW.addEventListener('change', () => this.commitBufferResolution());
+        this.bufferResH.addEventListener('change', () => this.commitBufferResolution());
+        this.channelFile.addEventListener('change', (event) => {
+            const file = event.target.files && event.target.files[0];
+            event.target.value = '';
+            if (file) this.loadChannelImage(this.pendingChannelSlot, file);
+        });
+
+        window.addEventListener('keydown', (event) => {
+            if (event.code !== 'Space' || event.repeat) return;
+            if (this.renderer.isTypingTarget(event.target)) return;
+            if (event.target !== document.body) return;
+            event.preventDefault();
+            if (!this.renderer.isRunning) this.renderer.start();
+            else if (this.renderer.isPaused) this.renderer.resume();
+            else this.renderer.pause();
+            this.updatePlayButtons();
+        });
     }
-    
-    // 设置分隔条
+
+    buildChannelRows() {
+        this.channelRows.innerHTML = '';
+        for (let slot = 0; slot < 4; slot++) {
+            const row = document.createElement('div');
+            row.className = 'channel-row';
+            row.dataset.slot = String(slot);
+            row.innerHTML = `
+                <span class="retro-label">CH${slot}</span>
+                <select class="retro-select channel-type" data-slot="${slot}">
+                    <option value="none">NONE</option>
+                    <option value="buffer">BUFFER</option>
+                    <option value="image">IMAGE</option>
+                    <option value="keyboard">KEY</option>
+                </select>
+                <select class="retro-select channel-buffer" data-slot="${slot}"></select>
+                <button type="button" class="retro-btn retro-btn-gray channel-file-btn" data-slot="${slot}">FILE</button>
+                <select class="retro-select channel-wrap" data-slot="${slot}">
+                    <option value="clamp">CLAMP</option>
+                    <option value="repeat">REPEAT</option>
+                </select>
+                <select class="retro-select channel-filter" data-slot="${slot}">
+                    <option value="linear">LINEAR</option>
+                    <option value="nearest">NEAR</option>
+                </select>
+            `;
+            row.querySelector('.channel-type').addEventListener('change', () => this.commitChannels());
+            row.querySelector('.channel-buffer').addEventListener('change', () => this.commitChannels());
+            row.querySelector('.channel-wrap').addEventListener('change', () => this.commitChannels());
+            row.querySelector('.channel-filter').addEventListener('change', () => this.commitChannels());
+            row.querySelector('.channel-file-btn').addEventListener('click', () => {
+                this.pendingChannelSlot = slot;
+                this.channelFile.click();
+            });
+            this.channelRows.appendChild(row);
+        }
+    }
+
     setupResizer() {
         let isResizing = false;
         let resizeFrame = null;
-        
-        this.resizer.addEventListener('mousedown', (e) => {
+
+        this.resizer.addEventListener('mousedown', (event) => {
+            if (!this.editorVisible) return;
             isResizing = true;
             document.body.style.cursor = 'col-resize';
-            e.preventDefault();
+            event.preventDefault();
         });
-        
-        const handleMouseMove = (e) => {
+
+        window.addEventListener('mousemove', (event) => {
             if (!isResizing) return;
-            
-            // 使用 requestAnimationFrame 来节流，提高性能
-            if (resizeFrame) {
-                cancelAnimationFrame(resizeFrame);
-            }
-            
+            if (resizeFrame) cancelAnimationFrame(resizeFrame);
             resizeFrame = requestAnimationFrame(() => {
-                // 获取主容器的位置和尺寸
-                const mainContainer = this.canvasContainer.parentElement;
-                const containerRect = mainContainer.getBoundingClientRect();
-                
-                // 计算鼠标相对于主容器的位置
-                const offsetX = e.clientX - containerRect.left;
-                const totalWidth = containerRect.width;
-                
-                // 计算左侧容器的百分比
-                let leftPercentage = (offsetX / totalWidth) * 100;
-                
-                // 限制拖动范围（20% - 80%）
-                leftPercentage = Math.max(20, Math.min(80, leftPercentage));
-                const rightPercentage = 100 - leftPercentage;
-                
-            // 使用flex比例，分隔条固定8px
-            this.canvasContainer.style.flex = `${leftPercentage} 1 0%`;
-            this.editorContainer.style.flex = `${rightPercentage} 1 0%`;
-            this.resizer.style.flex = `0 0 8px`;
-                
+                const rect = this.workspace.getBoundingClientRect();
+                if (rect.width <= 0) return;
+                this.splitRatio = clamp((event.clientX - rect.left) / rect.width, 0.2, 0.8);
+                this.applySplit();
             });
-        };
-        
-        const handleMouseUp = () => {
-            if (isResizing) {
-                isResizing = false;
-                document.body.style.cursor = '';
-                
-                // 清理最后一个动画帧
-                if (resizeFrame) {
-                    cancelAnimationFrame(resizeFrame);
-                    resizeFrame = null;
-                }
-                
-                
-                // 保存布局偏好
-                this.saveLayoutPreference();
-            }
-        };
-        
-        document.addEventListener('mousemove', handleMouseMove);
-        document.addEventListener('mouseup', handleMouseUp);
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (!isResizing) return;
+            isResizing = false;
+            document.body.style.cursor = '';
+            if (resizeFrame) cancelAnimationFrame(resizeFrame);
+            this.saveLayoutPreference();
+            this.renderer.resizeCanvas();
+            this.editor.refresh();
+        });
     }
-    
-    // 设置窗口大小监听
+
     setupWindowResize() {
-        let resizeTimeout;
-        
+        let resizeTimeout = null;
         window.addEventListener('resize', () => {
             clearTimeout(resizeTimeout);
             resizeTimeout = setTimeout(() => {
                 this.renderer.resizeCanvas();
                 this.editor.refresh();
-            }, 100);
+            }, 50);
         });
-        
-        // 为 canvasContainer 添加 ResizeObserver，监听容器尺寸变化
+
         if (typeof ResizeObserver !== 'undefined') {
-            let canvasResizeTimeout = null;
-            
-            this.canvasResizeObserver = new ResizeObserver((entries) => {
-                for (const entry of entries) {
-                    const width = entry.contentRect.width;
-                    const height = entry.contentRect.height;
-                    
-                    console.log(`canvasContainer 尺寸变化: ${width}x${height}`);
-                    
-                    if (width > 0 && height > 0) {
-                        // 使用防抖，避免过多的刷新调用
-                        if (canvasResizeTimeout) {
-                            clearTimeout(canvasResizeTimeout);
-                        }
-                        
-                        canvasResizeTimeout = setTimeout(() => {
-                            console.log('ResizeObserver 触发画布刷新');
-                            this.renderer.resizeCanvas();
-                        }, 100);
-                    }
-                }
+            let frame = null;
+            this.canvasResizeObserver = new ResizeObserver(() => {
+                if (frame) cancelAnimationFrame(frame);
+                frame = requestAnimationFrame(() => this.renderer.resizeCanvas());
             });
-            
-            // 观察 canvasContainer
-            this.canvasResizeObserver.observe(this.canvasContainer);
-            console.log('canvasContainer ResizeObserver 已启动');
-        } else {
-            console.warn('浏览器不支持 ResizeObserver');
+            this.canvasResizeObserver.observe(this.stage);
         }
-        
-        // 初始调整大小
-        this.renderer.resizeCanvas();
     }
-    
-    // 创建默认缓存
+
+    applySplit() {
+        if (!this.editorVisible) {
+            this.workspace.style.gridTemplateColumns = 'minmax(0, 1fr) 0px 0px';
+            this.editorContainer.style.display = 'none';
+            this.resizer.style.display = 'none';
+        } else {
+            const left = this.splitRatio;
+            const right = 1 - left;
+            this.workspace.style.gridTemplateColumns = `minmax(0, ${left}fr) 8px minmax(0, ${right}fr)`;
+            this.editorContainer.style.display = '';
+            this.resizer.style.display = '';
+        }
+        this.toggleEditorBtn.querySelector('span:last-child').textContent = this.editorVisible ? 'EDITOR' : 'SHOW';
+    }
+
     async createDefaultBuffer() {
         try {
-            // 从本地文件加载默认着色器
             const response = await fetch('./defalut.shader');
-            
-            if (!response.ok) {
-                throw new Error(`加载默认着色器失败: ${response.status} ${response.statusText}`);
-            }
-            
-            const defaultShader = await response.text();
-            console.log('成功从 defalut.shader 加载默认着色器');
-            
-            this.createBuffer('Main', defaultShader, []);
-            return true;
+            if (!response.ok) throw new Error(response.statusText);
+            this.createBuffer('Main', await response.text(), [], { activate: true });
         } catch (error) {
             console.error('加载默认着色器失败:', error);
-            
-            // 如果加载失败，使用内置的fallback着色器
-            const fallbackShader = `precision highp float;
-
-uniform vec3 iResolution;
-uniform float iTime;
-uniform int iFrame;
-uniform vec4 iMouse;
-
-void main() {
-    // 归一化坐标
-    vec2 uv = gl_FragCoord.xy / iResolution.xy;
-    
-    // 简单的彩虹渐变
+            const fallbackShader = `void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.xy;
     vec3 color = vec3(
         0.5 + 0.5 * sin(uv.x * 3.14159 + iTime),
         0.5 + 0.5 * sin(uv.y * 3.14159 + iTime + 2.0),
         0.5 + 0.5 * sin((uv.x + uv.y) * 3.14159 + iTime + 4.0)
     );
-    
-    gl_FragColor = vec4(color, 1.0);
+    fragColor = vec4(color, 1.0);
 }`;
-            
-            console.log('使用内置的fallback着色器');
-            this.createBuffer('Main', fallbackShader, []);
-            return false;
+            this.createBuffer('Main', fallbackShader, [], { activate: true });
         }
     }
-    
-    // 确保存在 common 缓存
+
     ensureCommonBuffer() {
-        if (this.buffers.has('common')) {
-            return;
-        }
-        const defaultCommonCode = `// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。
-// 注意：#version 会被忽略，版本声明请放在具体 Buffer 顶部。
-`;
-        this.createBuffer('common', defaultCommonCode, [], {
+        if (this.buffers.has('common')) return;
+        this.createBuffer('common', `// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。
+// #version 会被忽略，版本声明请放在具体 Buffer 顶部。
+`, [], {
             isCommon: true,
-            skipNode: true,
-            skipRenderBuffer: true
+            activate: false
         });
     }
-    
-    // 获取公共代码（去掉 #version 以避免冲突）
+
     getCommonCode() {
         const common = this.buffers.get('common');
         if (!common || !common.code) return '';
         return common.code.replace(/^\s*#version[^\n]*\n?/i, '').trim();
     }
-    
-    // 组合最终着色器源码：#version 在最前，其次 common，最后当前 buffer 代码
+
+    buildPrelude(body, hasPrecision) {
+        const usesMainImage = /\bmainImage\s*\(/.test(body);
+        const hasMain = /\bvoid\s+main\s*\(/.test(body);
+        if (!usesMainImage || hasMain) return '';
+
+        const lines = [];
+        if (!hasPrecision) {
+            lines.push('precision highp float;');
+        }
+        const declarations = [
+            ['iResolution', 'uniform vec3 iResolution;'],
+            ['iTimeDelta', 'uniform float iTimeDelta;'],
+            ['iTime', 'uniform float iTime;'],
+            ['iFrameRate', 'uniform float iFrameRate;'],
+            ['iFrame', 'uniform int iFrame;'],
+            ['iChannelTime', 'uniform float iChannelTime[4];'],
+            ['iChannelResolution', 'uniform vec3 iChannelResolution[4];'],
+            ['iMouse', 'uniform vec4 iMouse;'],
+            ['iChannel0', 'uniform sampler2D iChannel0;'],
+            ['iChannel1', 'uniform sampler2D iChannel1;'],
+            ['iChannel2', 'uniform sampler2D iChannel2;'],
+            ['iChannel3', 'uniform sampler2D iChannel3;'],
+            ['iDate', 'uniform vec4 iDate;'],
+            ['iSampleRate', 'uniform float iSampleRate;']
+        ];
+        declarations.forEach(([name, declaration]) => {
+            const pattern = new RegExp(`\\buniform\\b[^;]*\\b${name}\\b`);
+            if (!pattern.test(body)) lines.push(declaration);
+        });
+        lines.push('void mainImage(out vec4 fragColor, in vec2 fragCoord);');
+        lines.push('void main() {');
+        lines.push('    vec4 color = vec4(0.0);');
+        lines.push('    mainImage(color, gl_FragCoord.xy);');
+        lines.push('    gl_FragColor = color;');
+        lines.push('}');
+        return lines.join('\n');
+    }
+
+    applyWebGL2Lines(lines, userStart) {
+        const hasVersion = /^\s*#version\b/.test(lines[0] || '');
+        const hasPrecision = lines.some((line) => /^\s*precision\s+\w+\s+float\s*;/.test(line));
+        if (!hasVersion) {
+            if (!hasPrecision) {
+                lines.unshift('precision highp float;');
+                userStart += 1;
+            }
+            lines.unshift('#version 300 es');
+            userStart += 1;
+        } else if (!hasPrecision) {
+            lines.splice(1, 0, 'precision highp float;');
+            userStart += 1;
+        }
+
+        lines = lines.map((line) => line
+            .replace(/texture2D\s*\(/g, 'texture(')
+            .replace(/\bvarying\b/g, 'in'));
+
+        if (lines.some((line) => line.includes('gl_FragColor'))) {
+            lines = lines.map((line) => line.replace(/gl_FragColor/g, 'shaderOutput'));
+            let insertAt = /^\s*#version\b/.test(lines[0] || '') ? 1 : 0;
+            if (/^\s*precision\s+\w+\s+float\s*;/.test(lines[insertAt] || '')) {
+                insertAt += 1;
+            }
+            lines.splice(insertAt, 0, 'out vec4 shaderOutput;');
+            if (insertAt < userStart) userStart += 1;
+        }
+        return { lines, userStart };
+    }
+
     buildShaderSource(buffer) {
-        const commonCode = this.getCommonCode();
         const original = buffer.code || '';
-        let versionLine = '';
-        let body = original;
-        const versionMatch = original.match(/^\s*#version[^\n]*\n?/);
-        if (versionMatch) {
-            versionLine = versionMatch[0].trim();
-            body = original.slice(versionMatch[0].length);
+        const hasPrecision = /precision\s+\w+\s+float\s*;/.test(original);
+        const userLines = original.split('\n');
+        const headerLines = [];
+        let userStartEditor = 1;
+        if (/^\s*#version\b/.test(userLines[0] || '')) {
+            headerLines.push(userLines.shift());
+            userStartEditor += 1;
         }
-        const parts = [];
-        if (versionLine) parts.push(versionLine);
-        if (commonCode) parts.push(commonCode);
-        parts.push(body.trimStart());
-        return parts.filter(Boolean).join('\n\n');
-    }
-    
-    // 创建缓存
-    createBuffer(name, code, dependencies = [], options = {}) {
-        const id = name.toLowerCase().replace(/\s+/g, '_');
-        const isCommon = options.isCommon || id === 'common';
-        const skipNode = options.skipNode || isCommon;
-        const skipRenderBuffer = options.skipRenderBuffer || isCommon;
-        
-        if (this.buffers.has(id)) {
-            console.warn('缓存已存在:', id);
-            return;
+        if (/^\s*precision\s+\w+\s+float\s*;/.test(userLines[0] || '')) {
+            headerLines.push(userLines.shift());
+            userStartEditor += 1;
         }
-        
-        const buffer = {
-            id: id,
-            name: name,
-            code: code,
-            dependencies: dependencies,
-            isCommon: isCommon
+
+        const commonCode = buffer.isCommon ? '' : this.getCommonCode();
+        const declaredIn = userLines.join('\n') + '\n' + commonCode;
+        const prelude = buffer.isCommon
+            ? ''
+            : this.buildPrelude(declaredIn, hasPrecision || /precision\s+\w+\s+float\s*;/.test(commonCode));
+        if (prelude) {
+            headerLines.push(...prelude.split('\n'), '');
+        }
+        if (commonCode) {
+            headerLines.push(...commonCode.split('\n'), '');
+        }
+
+        let lines = headerLines.concat(userLines);
+        let userStartCompiled = headerLines.length + 1;
+        if (this.renderer.isWebGL2) {
+            const adjusted = this.applyWebGL2Lines(lines, userStartCompiled);
+            lines = adjusted.lines;
+            userStartCompiled = adjusted.userStart;
+        }
+        return {
+            source: lines.join('\n'),
+            userStartCompiled,
+            userStartEditor
         };
-        
+    }
+
+    createBuffer(name, code, dependencies = [], options = {}) {
+        const id = this.bufferId(name);
+        const isCommon = options.isCommon || id === 'common';
+        if (this.buffers.has(id)) return null;
+
+        const explicit = normalizeChannels(options.channels);
+        const channels = explicit || (
+            dependencies.length > 0
+                ? channelsFromIds(dependencies)
+                : [0, 1, 2, 3].map(() => emptyChannel())
+        );
+        const resolution = isCommon || id === 'main' ? null : normalizeResolution(options.resolution);
+        const depIds = channels.filter((channel) => channel.type === 'buffer' && channel.id).map((channel) => channel.id);
+        const buffer = {
+            id,
+            name,
+            code: code || '',
+            dependencies: depIds,
+            channels,
+            resolution,
+            isCommon
+        };
         this.buffers.set(id, buffer);
-        
-        // 创建标签页
-        this.tabManager.createTab(id, name, code);
-        
-        // 创建节点
-        if (!skipNode) {
-            this.nodeView.createNode(id, name, dependencies);
+        if (!isCommon) {
+            this.nodeView.createNode(id, name, depIds);
+            if (id !== 'main') {
+                const [width, height] = this.renderer.resolveSize(resolution);
+                this.renderer.createRenderBuffer(id, width, height);
+            }
+            this.renderer.setPassConfig(id, channels, resolution);
+            this.preloadChannelImages(buffer);
         }
-        
-        // 如果不是主缓存且需要渲染缓存，创建渲染缓存
-        if (id !== 'main' && !skipRenderBuffer) {
-            this.renderer.createRenderBuffer(id, this.canvas.width, this.canvas.height, dependencies);
+        this.tabManager.createTab(id, name, code || '');
+        if (options.activate !== false) {
+            this.tabManager.switchTab(id);
         }
-        
-        console.log('创建缓存:', id, name);
+        return buffer;
     }
-    
-    // 创建新缓存
+
     createNewBuffer() {
-        const name = prompt('请输入缓存名称:', 'Buffer' + (this.buffers.size + 1));
-        
-        if (!name) return;
-        
-        const defaultCode = `precision highp float;
-
-uniform vec3 iResolution;
-uniform float iTime;
-uniform int iFrame;
-uniform vec4 iMouse;
-
-// 可以使用 iChannel0, iChannel1 等采样其他缓存
-// uniform sampler2D iChannel0;
-
-void main() {
-    vec2 uv = gl_FragCoord.xy / iResolution.xy;
-    
-    vec3 color = vec3(uv, 0.5);
-    
-    gl_FragColor = vec4(color, 1.0);
-}`;
-        
-        this.createBuffer(name, defaultCode, []);
-        
-        // 切换到新缓存
-        const id = name.toLowerCase().replace(/\s+/g, '_');
-        this.tabManager.switchTab(id);
-    }
-    
-    // 处理标签页切换
-    handleTabChange(id, tab) {
-        const buffer = this.buffers.get(id);
-        
-        if (buffer) {
-            // 显示编辑器容器和分隔条（如果之前被隐藏）
-            if (this.editorContainer.style.display === 'none') {
-                this.editorContainer.style.display = '';
-                this.resizer.style.display = '';
-                
-                // 恢复之前的布局比例（如果有保存）
-                const savedLayout = localStorage.getItem('shader-renderer-layout');
-                if (savedLayout) {
-                    const layout = JSON.parse(savedLayout);
-                    if (layout.canvasWidth) {
-                        this.canvasContainer.style.flex = layout.canvasWidth;
-                    } else {
-                        this.canvasContainer.style.flex = '1';
-                    }
-                    if (layout.editorWidth) {
-                        this.editorContainer.style.flex = layout.editorWidth;
-                    }
-                } else {
-                    // 默认各占一半
-                    this.canvasContainer.style.flex = '1';
-                    this.editorContainer.style.flex = '1';
-                }
-                
-                // 调整画布大小
-                setTimeout(() => {
-                    this.renderer.resizeCanvas();
-                    this.editor.refresh();
-                }, 100);
-            }
-            
-            // 显示对应的编辑器视图
-            if (!this.isNodeView) {
-                this.editorWrapper.style.display = '';
-                this.nodeViewContainer.classList.add('hidden');
-            } else {
-                this.editorWrapper.style.display = 'none';
-                this.nodeViewContainer.classList.remove('hidden');
-            }
-            
-            // 使用 setValueSilently 避免触发 change 回调，因为这不是用户编辑导致的
-            this.editor.setValueSilently(buffer.code);
-            this.nodeView.selectNode(id);
-        }
-    }
-    
-    // 处理标签页关闭
-    handleTabClose(id, tab) {
-        if (id === 'common') {
-            this.showCompileStatus('Common 标签不可关闭', 'error');
+        const typed = this.newBufferName.value.trim();
+        const name = typed || ('Buffer' + (this.buffers.size + 1));
+        const id = this.bufferId(name);
+        if (!name || this.buffers.has(id)) {
+            this.showCompileStatus('名称已存在', 'error');
             return;
         }
-        // 在删除之前，检查删除后是否还有标签页，如果没有则保存所有缓存
-        if (this.buffers.size === 1) {
-            // 这是最后一个标签页，保存所有缓存信息到localStorage
-            try {
-                const allBuffers = Array.from(this.buffers.values());
-                localStorage.setItem('shader-renderer-closed-tabs', JSON.stringify(allBuffers));
-                console.log('保存关闭的标签页:', allBuffers);
-            } catch (error) {
-                console.error('保存关闭的标签页失败:', error);
-            }
-        }
-        
-        const buffer = this.buffers.get(id);
-        
-        if (buffer) {
-            // 删除缓存
-            this.buffers.delete(id);
-            
-            // 删除节点
-            this.nodeView.deleteNode(id);
-            
-            // 删除渲染缓存
-            if (id !== 'main') {
-                this.renderer.deleteRenderBuffer(id);
-            }
-        }
-        
-        // 检查是否还有标签页
-        if (this.buffers.size === 0) {
-            // 清空编辑器
-            this.editor.clear();
-            
-            // 隐藏整个编辑器容器和分隔条
-            this.editorContainer.style.display = 'none';
-            this.resizer.style.display = 'none';
-            
-            // 让渲染窗口占满全部空间，使用flex: 1确保自适应
-            this.canvasContainer.style.flex = '1 1 100%';
-            
-            // 调整画布大小以适应新的容器尺寸
-            setTimeout(() => {
-                this.renderer.resizeCanvas();
-            }, 100);
-        }
+        const defaultCode = `void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.xy;
+    vec3 color = 0.5 + 0.5 * cos(iTime + uv.xyx + vec3(0.0, 2.0, 4.0));
+    fragColor = vec4(color, 1.0);
+}`;
+        this.createBuffer(name, defaultCode, [], { activate: true });
+        this.newBufferName.value = '';
+        this.compileShader(id);
     }
-    
-    // 处理代码变化
+
+    handleTabChange(id) {
+        const buffer = this.buffers.get(id);
+        if (!buffer) return;
+        this.syncEditorMode();
+        this.editor.setValueSilently(buffer.code || '');
+        this.nodeView.selectNode(id);
+        this.renderChannelPanel(buffer);
+        if (this.editorVisible && !this.isNodeView) this.editor.refresh();
+    }
+
+    handleTabClose(id) {
+        if (id === 'common') {
+            this.showCompileStatus('COMMON 固定', 'error');
+            return false;
+        }
+        const buffer = this.buffers.get(id);
+        if (!buffer) return true;
+        this.buffers.delete(id);
+        this.nodeView.deleteNode(id);
+        if (id !== 'main') this.renderer.deleteRenderBuffer(id);
+        if (id === 'main' && this.renderer.program) {
+            this.renderer.gl.deleteProgram(this.renderer.program);
+            this.renderer.program = null;
+            this.renderer.passConfigs.delete('main');
+        }
+        if (this.buffers.size === 0) {
+            this.editor.clear();
+            this.editorVisible = false;
+            this.applySplit();
+        }
+        return true;
+    }
+
     handleCodeChange(content) {
         const activeTab = this.tabManager.getActiveTab();
-        
-        if (activeTab) {
-            const buffer = this.buffers.get(activeTab.id);
-            
-            if (buffer) {
-                buffer.code = content;
-                this.tabManager.updateTabContent(activeTab.id, content);
-                this.tabManager.setTabModified(activeTab.id, true);
-                
-                // 自动编译
-                if (this.autoCompileEnabled) {
-                    clearTimeout(this.compileTimeout);
-                    this.compileTimeout = setTimeout(() => {
-                        this.compileShader(activeTab.id);
-                    }, 500);
-                }
-            }
+        if (!activeTab) return;
+        const buffer = this.buffers.get(activeTab.id);
+        if (!buffer) return;
+        buffer.code = content;
+        this.tabManager.updateTabContent(activeTab.id, content);
+        this.tabManager.setTabModified(activeTab.id, true);
+        if (this.autoCompileEnabled) {
+            clearTimeout(this.compileTimeout);
+            this.compileTimeout = setTimeout(() => this.compileShader(activeTab.id), 500);
         }
     }
-    
-    // 编译当前shader
+
     compileCurrentShader() {
         const activeTab = this.tabManager.getActiveTab();
-        
-        if (activeTab) {
-            this.compileShader(activeTab.id);
-        }
+        if (activeTab) this.compileShader(activeTab.id);
     }
-    
-    // 编译shader
+
     compileShader(bufferId) {
         const buffer = this.buffers.get(bufferId);
-        
-        if (!buffer) {
-            console.warn('缓存不存在:', bufferId);
-            return { success: false, error: '缓存不存在' };
-        }
-        
-        // 清除之前的错误
-        this.editor.clearErrorLines();
-        this.hideError();
-        
-        // common 仅用于注入，不单独编译
+        if (!buffer) return { success: false, error: '缓存不存在' };
+
         if (buffer.isCommon) {
-            this.showCompileStatus('Common Saved', 'success');
             this.tabManager.setTabModified(bufferId, false);
+            for (const other of this.buffers.values()) {
+                if (other.isCommon) continue;
+                const result = this.compileShader(other.id);
+                if (result && result.success === false && !result.skipped) return result;
+            }
+            this.hideErrors();
+            this.showCompileStatus('COMMON OK', 'success');
             return { success: true, skipped: true };
         }
-        
-        const finalSource = this.buildShaderSource(buffer);
-        
-        // 编译shader
-        const result = this.renderer.setShader(finalSource, bufferId);
-        
+
+        const built = this.buildShaderSource(buffer);
+        const result = this.renderer.setShader(built.source, bufferId);
         if (result.success) {
-            this.showCompileStatus('Compiled Successfully', 'success');
+            this.hideErrors();
+            this.showCompileStatus('OK', 'success');
             this.tabManager.setTabModified(bufferId, false);
         } else {
-            this.showCompileStatus('Compile Error: ' + result.error, 'error');
-            
-            // 显示错误
-            const errors = this.editor.showShaderError(result.error);
-            this.showError(result.error);
+            this.showCompileStatus('ERROR', 'error');
+            const mapped = this.mapShaderErrors(result.error, built);
+            if (this.tabManager.activeTab === bufferId) {
+                this.editor.showErrorLines(mapped);
+            }
+            this.showErrorList(mapped, result.error);
         }
-        
         return result;
     }
-    
-    // 显示编译状态
+
+    mapShaderErrors(message, built) {
+        const raw = this.editor.parseShaderError(message || '');
+        if (raw.length === 0) {
+            return [{ line: 0, message: message || '编译失败' }];
+        }
+        const maxLine = this.editor.lineCount();
+        return raw.map((error) => {
+            const editorLine = error.line - built.userStartCompiled + built.userStartEditor;
+            if (editorLine >= built.userStartEditor && editorLine <= maxLine) {
+                return { line: editorLine, message: error.message };
+            }
+            return { line: 0, message: '注入代码 ' + error.message };
+        });
+    }
+
     showCompileStatus(message, type) {
+        if (!this.compileStatus) return;
         const statusDiv = this.compileStatus.querySelector('div');
+        if (!statusDiv) return;
         statusDiv.textContent = message;
-        
-        if (type === 'success') {
-            statusDiv.className = 'success';
-        } else {
-            statusDiv.className = 'error';
-        }
-        
+        statusDiv.className = type === 'success' ? 'success' : 'error';
         this.compileStatus.classList.remove('hidden');
-        
-        setTimeout(() => {
-            this.compileStatus.classList.add('hidden');
-        }, 1000);
     }
-    
-    // 显示错误
-    showError(message) {
-        this.errorOverlay.textContent = message;
-        this.errorOverlay.classList.remove('hidden');
-    }
-    
-    // 隐藏错误
-    hideError() {
-        this.errorOverlay.classList.add('hidden');
-    }
-    
-    // 更新信息显示
-    updateInfo(info) {
-        this.fpsDisplay.textContent = info.fps;
-        this.timeDisplay.textContent = info.time.toFixed(2);
-        this.frameDisplay.textContent = info.frame;
-        this.resolutionDisplay.textContent = info.width + 'x' + info.height;
-    }
-    
-    // 更新播放按钮状态
-    updatePlayButtons() {
-        // 简化：不需要改变按钮样式，复古风格已经定义好了
-        if (this.renderer.isRunning) {
-            if (this.renderer.isPaused) {
-                this.pauseBtn.querySelector('span:last-child').textContent = '继续';
-            } else {
-                this.pauseBtn.querySelector('span:last-child').textContent = 'PAUSE';
-            }
-        }
-    }
-    
-    // 切换视图
-    toggleView() {
-        // 如果编辑器容器被隐藏了，先显示它并恢复标签页
-        if (this.editorContainer.style.display === 'none') {
-            this.editorContainer.style.display = '';
-            this.resizer.style.display = '';
-            
-            // 恢复到50%的布局比例，确保各占一半
-            this.canvasContainer.style.flex = '50 1 0%';
-            this.editorContainer.style.flex = '50 1 0%';
-            // 确保分隔条固定宽度
-            this.resizer.style.flex = '0 0 8px';
-            
-            // 恢复之前关闭的标签页
-            try {
-                const closedTabs = localStorage.getItem('shader-renderer-closed-tabs');
-                if (closedTabs) {
-                    const buffers = JSON.parse(closedTabs);
-                    console.log('恢复关闭的标签页:', buffers);
-                    
-                    // 重新创建所有缓存和标签页
-                    buffers.forEach(buffer => {
-                        this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
-                    });
-                    
-                    // 确保存在 common
-                    this.ensureCommonBuffer();
-                    
-                    // 编译非 main 的 buffer（跳过 common）
-                    buffers.forEach(buffer => {
-                        if (buffer.id !== 'main' && buffer.id !== 'common') {
-                            this.compileShader(buffer.id);
-                        }
-                    });
-                    
-                    // 最后编译 main
-                    const mainBuffer = buffers.find(buffer => buffer.id === 'main');
-                    if (mainBuffer) {
-                        this.compileShader(mainBuffer.id);
-                    }
-                    
-                    // 切换到第一个标签页
-                    if (buffers.length > 0) {
-                        this.tabManager.switchTab(buffers[0].id);
-                    }
-                    
-                    // 清除保存的关闭标签页信息
-                    localStorage.removeItem('shader-renderer-closed-tabs');
+
+    showErrorList(errors, fallback) {
+        if (!this.errorDock) return;
+        const items = errors && errors.length ? errors : [{ line: 0, message: fallback || '编译失败' }];
+        this.errorDock.classList.remove('hidden');
+        this.errorDock.innerHTML = '';
+        items.forEach((error) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'error-jump';
+            button.textContent = error.line > 0 ? `L${error.line}  ${error.message}` : error.message;
+            button.addEventListener('click', () => {
+                if (error.line > 0) {
+                    this.editor.setCursor(error.line - 1, 0);
+                    this.editor.focus();
                 }
-            } catch (error) {
-                console.error('恢复关闭的标签页失败:', error);
+            });
+            this.errorDock.appendChild(button);
+        });
+    }
+
+    hideErrors() {
+        if (this.editor) this.editor.clearErrorLines();
+        if (!this.errorDock) return;
+        this.errorDock.classList.add('hidden');
+        this.errorDock.innerHTML = '';
+    }
+
+    updateInfo(info) {
+        this.fpsDisplay.textContent = Math.round(info.fps || 0);
+        this.timeDisplay.textContent = (info.time || 0).toFixed(2);
+        this.frameDisplay.textContent = info.frame || 0;
+        this.resolutionDisplay.textContent = (info.width || 0) + 'x' + (info.height || 0);
+        if (!this.timeScrubbing) {
+            const time = info.time || 0;
+            if (time > parseFloat(this.timeSlider.max)) {
+                this.timeSlider.max = String(Math.ceil(time + 10));
             }
-            
-            // 调整画布大小
-            setTimeout(() => {
-                this.renderer.resizeCanvas();
-                this.editor.refresh();
-            }, 100);
-        }
-        
-        // 切换视图模式
-        this.isNodeView = !this.isNodeView;
-        
-        if (this.isNodeView) {
-            this.editorWrapper.style.display = 'none';
-            this.nodeViewContainer.classList.remove('hidden');
-            this.toggleViewBtn.querySelector('span:last-child').textContent = 'CODE';
-            
-            // 重新布局节点
-            this.nodeView.relayout();
-        } else {
-            this.editorWrapper.style.display = '';
-            this.nodeViewContainer.classList.add('hidden');
-            this.toggleViewBtn.querySelector('span:last-child').textContent = 'NODE';
-            
-            // 刷新编辑器
-            this.editor.refresh();
+            this.timeSlider.value = String(time);
+            this.timeReadout.textContent = time.toFixed(2);
         }
     }
-    
-    // 切换CRT效果
+
+    updatePlayButtons() {
+        const label = this.pauseBtn.querySelector('span:last-child');
+        if (this.renderer.isRunning && this.renderer.isPaused) label.textContent = 'RESUME';
+        else label.textContent = 'PAUSE';
+    }
+
+    resetTime() {
+        this.renderer.resetTime();
+        this.timeSlider.value = '0';
+        this.timeReadout.textContent = '0.00';
+        this.timeDisplay.textContent = '0.00';
+        this.frameDisplay.textContent = '0';
+    }
+
+    syncEditorMode() {
+        if (this.isNodeView) {
+            this.editorWrapper.classList.add('hidden');
+            this.nodeViewContainer.classList.remove('hidden');
+        } else {
+            this.editorWrapper.classList.remove('hidden');
+            this.nodeViewContainer.classList.add('hidden');
+        }
+    }
+
+    toggleView() {
+        if (!this.editorVisible) {
+            this.editorVisible = true;
+            this.applySplit();
+            this.restoreClosedTabs();
+        }
+        this.isNodeView = !this.isNodeView;
+        this.syncEditorMode();
+        this.toggleViewBtn.querySelector('span:last-child').textContent = this.isNodeView ? 'CODE' : 'NODE';
+        if (this.isNodeView) this.nodeView.relayout();
+        else this.editor.refresh();
+        requestAnimationFrame(() => this.renderer.resizeCanvas());
+    }
+
+    restoreClosedTabs() {
+        try {
+            const closedTabs = localStorage.getItem('shader-renderer-closed-tabs');
+            if (!closedTabs || this.buffers.size > 0) return;
+            const buffers = JSON.parse(closedTabs);
+            this.loadProjectBuffers(buffers);
+            localStorage.removeItem('shader-renderer-closed-tabs');
+        } catch (error) {
+            console.error('恢复关闭的标签页失败:', error);
+        }
+    }
+
     toggleCRT() {
         this.crtEnabled = !this.crtEnabled;
-        
-        if (this.crtEnabled) {
-            this.canvasContainer.classList.remove('crt-disabled');
-            this.toggleCRTBtn.querySelector('span:last-child').textContent = 'CRT ON';
-        } else {
-            this.canvasContainer.classList.add('crt-disabled');
-            this.toggleCRTBtn.querySelector('span:last-child').textContent = 'CRT OFF';
-        }
-        
-        // 保存CRT状态
-        try {
-            localStorage.setItem('shader-renderer-crt-enabled', this.crtEnabled);
-        } catch (error) {
-            console.error('保存CRT状态失败:', error);
-        }
+        this.canvasContainer.classList.toggle('crt-disabled', !this.crtEnabled);
+        this.toggleCRTBtn.querySelector('span:last-child').textContent = this.crtEnabled ? 'CRT ON' : 'CRT OFF';
+        localStorage.setItem('shader-renderer-crt-enabled', String(this.crtEnabled));
     }
-    
-    // 切换编辑器显隐
+
     toggleEditor() {
         this.editorVisible = !this.editorVisible;
-        
-        if (this.editorVisible) {
-            console.log('显示编辑器...');
-            
-            // 显示编辑器
-            this.editorContainer.style.display = '';
-            this.resizer.style.display = '';
-            
-            // 恢复布局比例
-            const savedLayout = localStorage.getItem('shader-renderer-layout');
-            if (savedLayout) {
-                const layout = JSON.parse(savedLayout);
-                if (layout.canvasWidth) {
-                    this.canvasContainer.style.flex = layout.canvasWidth;
-                } else {
-                    this.canvasContainer.style.flex = '50 1 0%';
-                }
-                if (layout.editorWidth) {
-                    this.editorContainer.style.flex = layout.editorWidth;
-                } else {
-                    this.editorContainer.style.flex = '50 1 0%';
-                }
-            } else {
-                this.canvasContainer.style.flex = '50 1 0%';
-                this.editorContainer.style.flex = '50 1 0%';
-            }
-            this.resizer.style.flex = '0 0 8px';
-            
-            this.toggleEditorBtn.querySelector('span:last-child').textContent = 'EDITOR';
-            
-            // 强制触发布局重排和刷新
-            // 使用多层延迟确保 CodeMirror 完全恢复
-            requestAnimationFrame(() => {
-                console.log('requestAnimationFrame: 第一次刷新');
-                this.renderer.resizeCanvas();
-                this.editor.refresh();
-                
-                // 第二次刷新
-                setTimeout(() => {
-                    console.log('setTimeout 50ms: 第二次刷新');
-                    this.editor.refresh();
-                    
-                    // 第三次刷新，确保滚动条完全恢复
-                    setTimeout(() => {
-                        console.log('setTimeout 150ms: 第三次刷新');
-                        this.editor.refresh();
-                    }, 150);
-                }, 50);
+        this.applySplit();
+        localStorage.setItem('shader-renderer-editor-visible', String(this.editorVisible));
+        requestAnimationFrame(() => {
+            this.renderer.resizeCanvas();
+            if (this.editorVisible) this.editor.refresh();
+        });
+    }
+
+    renderChannelPanel(buffer) {
+        this.channelPassName.textContent = buffer.name.toUpperCase();
+        const editable = !buffer.isCommon;
+        this.channelRows.hidden = !editable;
+        this.bufferResControls.hidden = !editable || buffer.id === 'main';
+        if (!editable) {
+            this.channelPassName.textContent = 'COMMON 注入到每个 PASS';
+            return;
+        }
+
+        if (buffer.id !== 'main') {
+            const custom = !!buffer.resolution;
+            this.bufferResMode.value = custom ? 'custom' : 'follow';
+            this.bufferResW.value = custom ? buffer.resolution.width : (this.canvas.width || 512);
+            this.bufferResH.value = custom ? buffer.resolution.height : (this.canvas.height || 512);
+            this.bufferResW.disabled = !custom;
+            this.bufferResH.disabled = !custom;
+        }
+
+        const options = [];
+        this.buffers.forEach((item) => {
+            if (!item.isCommon) options.push(item);
+        });
+        this.channelRows.querySelectorAll('.channel-row').forEach((row) => {
+            const slot = Number(row.dataset.slot);
+            const channel = buffer.channels[slot] || emptyChannel();
+            const typeSelect = row.querySelector('.channel-type');
+            const bufferSelect = row.querySelector('.channel-buffer');
+            const fileButton = row.querySelector('.channel-file-btn');
+            typeSelect.value = channel.type;
+            bufferSelect.innerHTML = '';
+            options.forEach((item) => {
+                const option = document.createElement('option');
+                option.value = item.id;
+                option.textContent = item.name;
+                bufferSelect.appendChild(option);
             });
+            if (channel.id && !options.some((item) => item.id === channel.id)) {
+                const option = document.createElement('option');
+                option.value = channel.id;
+                option.textContent = channel.id;
+                bufferSelect.appendChild(option);
+            }
+            if (channel.id) bufferSelect.value = channel.id;
+            bufferSelect.hidden = channel.type !== 'buffer';
+            fileButton.hidden = channel.type !== 'image';
+            fileButton.textContent = channel.imageUrl ? 'IMG' : 'FILE';
+            row.querySelector('.channel-wrap').value = channel.wrap;
+            row.querySelector('.channel-filter').value = channel.filter;
+        });
+    }
+
+    activeBuffer() {
+        const active = this.tabManager.getActiveTab();
+        return active ? this.buffers.get(active.id) : null;
+    }
+
+    commitChannels() {
+        const buffer = this.activeBuffer();
+        if (!buffer || buffer.isCommon) return;
+        this.channelRows.querySelectorAll('.channel-row').forEach((row) => {
+            const slot = Number(row.dataset.slot);
+            const previous = buffer.channels[slot] || emptyChannel();
+            const type = row.querySelector('.channel-type').value;
+            buffer.channels[slot] = {
+                type,
+                id: type === 'buffer' ? row.querySelector('.channel-buffer').value : previous.id,
+                wrap: row.querySelector('.channel-wrap').value === 'repeat' ? 'repeat' : 'clamp',
+                filter: row.querySelector('.channel-filter').value === 'nearest' ? 'nearest' : 'linear',
+                imageUrl: previous.imageUrl
+            };
+        });
+        this.applyPassConfig(buffer);
+        this.renderChannelPanel(buffer);
+    }
+
+    commitBufferResolution() {
+        const buffer = this.activeBuffer();
+        if (!buffer || buffer.isCommon || buffer.id === 'main') return;
+        if (this.bufferResMode.value === 'follow') {
+            buffer.resolution = null;
         } else {
-            console.log('隐藏编辑器...');
-            
-            // 隐藏编辑器
-            this.editorContainer.style.display = 'none';
-            this.resizer.style.display = 'none';
-            this.canvasContainer.style.flex = '1 1 100%';
-            
-            this.toggleEditorBtn.querySelector('span:last-child').textContent = 'SHOW';
-            
-            // 调整画布大小
-            requestAnimationFrame(() => {
-                this.renderer.resizeCanvas();
+            buffer.resolution = normalizeResolution({
+                width: this.bufferResW.value,
+                height: this.bufferResH.value
+            }) || { width: 512, height: 512 };
+        }
+        this.applyPassConfig(buffer);
+        this.renderChannelPanel(buffer);
+    }
+
+    loadChannelImage(slot, file) {
+        const buffer = this.activeBuffer();
+        if (!buffer || buffer.isCommon) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+            const channel = buffer.channels[slot] || emptyChannel();
+            channel.type = 'image';
+            channel.imageUrl = reader.result;
+            buffer.channels[slot] = channel;
+            this.renderer.ensureImage(channel.imageUrl).catch((error) => {
+                this.showCompileStatus('图片失败', 'error');
+                console.error(error);
             });
-        }
-        
-        // 保存编辑器显隐状态
-        try {
-            localStorage.setItem('shader-renderer-editor-visible', this.editorVisible);
-        } catch (error) {
-            console.error('保存编辑器显隐状态失败:', error);
-        }
-    }
-    
-    // 处理节点点击
-    handleNodeClick(id, node) {
-        // 切换到对应的标签页
-        this.tabManager.switchTab(id);
-    }
-    
-    // 处理节点双击
-    handleNodeDoubleClick(id, node) {
-        // 切换到代码模式
-        if (this.isNodeView) {
-            this.toggleView();
-        }
-        
-        // 切换到对应的标签页
-        this.tabManager.switchTab(id);
-    }
-    
-    // 保存到LocalStorage
-    saveToStorage() {
-        const data = {
-            buffers: Array.from(this.buffers.values()),
-            layout: {
-                canvasWidth: this.canvasContainer.style.flex,
-                editorWidth: this.editorContainer.style.flex
-            }
+            this.applyPassConfig(buffer);
+            this.renderChannelPanel(buffer);
         };
-        
+        reader.readAsDataURL(file);
+    }
+
+    applyPassConfig(buffer) {
+        const depIds = buffer.channels
+            .filter((channel) => channel.type === 'buffer' && channel.id)
+            .map((channel) => channel.id);
+        buffer.dependencies = depIds;
+        if (buffer.isCommon) return;
+        const resolution = buffer.id === 'main' ? null : buffer.resolution;
+        this.renderer.setPassConfig(buffer.id, buffer.channels, resolution);
+        if (buffer.id !== 'main') {
+            const [width, height] = this.renderer.resolveSize(resolution);
+            this.renderer.resizeRenderBuffer(buffer.id, width, height);
+        }
+        this.nodeView.updateNode(buffer.id, buffer.name, depIds);
+        this.preloadChannelImages(buffer);
+    }
+
+    preloadChannelImages(buffer) {
+        buffer.channels.forEach((channel) => {
+            if (channel.type === 'image' && channel.imageUrl) {
+                this.renderer.ensureImage(channel.imageUrl).catch((error) => {
+                    console.error(error);
+                });
+            }
+        });
+    }
+
+    preloadAllImages() {
+        this.buffers.forEach((buffer) => this.preloadChannelImages(buffer));
+    }
+
+    projectData() {
+        return {
+            version: '1.1',
+            buffers: Array.from(this.buffers.values()),
+            layout: this.layoutData()
+        };
+    }
+
+    layoutData() {
+        return {
+            splitRatio: this.splitRatio,
+            aspectRatio: this.currentAspectRatio,
+            renderScale: this.renderer.renderScale
+        };
+    }
+
+    saveToStorage() {
         try {
-            localStorage.setItem('shader-renderer-project', JSON.stringify(data));
-            this.showCompileStatus('Saved Success', 'success');
-            console.log('保存到LocalStorage成功');
+            localStorage.setItem('shader-renderer-project', JSON.stringify(this.projectData()));
+            this.saveLayoutPreference();
+            this.showCompileStatus('SAVED', 'success');
         } catch (error) {
-            this.showCompileStatus('Save Failed: ' + error.message, 'error');
-            console.error('保存到LocalStorage失败:', error);
+            this.showCompileStatus('SAVE FAIL', 'error');
+            console.error(error);
         }
     }
-    
-    // 从LocalStorage加载
+
     loadFromStorage() {
         try {
             const data = localStorage.getItem('shader-renderer-project');
-            
-            if (data) {
-                const project = JSON.parse(data);
-                
-                // 清空现有缓存
-                this.buffers.clear();
-                this.tabManager.clear();
-                this.nodeView.clear();
-                
-                // 加载缓存
-                if (project.buffers && project.buffers.length > 0) {
-                    // 先创建所有 buffer（包括渲染缓存）
-                    project.buffers.forEach(buffer => {
-                        this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
-                    });
-                    
-                    // 确保存在 common
-                    this.ensureCommonBuffer();
-                    
-                    // 然后编译非 main 的 buffer（跳过 common）
-                    project.buffers.forEach(buffer => {
-                        if (buffer.id !== 'main' && buffer.id !== 'common') {
-                            this.compileShader(buffer.id);
-                        }
-                    });
-                    
-                    // 最后编译 main（会自动注入 common）
-                    const mainBuffer = project.buffers.find(buffer => buffer.id === 'main');
-                    if (mainBuffer) {
-                        this.compileShader(mainBuffer.id);
-                    }
-                    
-                    // 切换到第一个标签页
-                    const firstBuffer = project.buffers[0];
-                    this.tabManager.switchTab(firstBuffer.id);
-                } else {
-                    // 没有缓存时也要确保 common 存在
-                    this.ensureCommonBuffer();
-                }
-                
-                // 加载布局
-                if (project.layout) {
-                    if (project.layout.canvasWidth) {
-                        this.canvasContainer.style.flex = project.layout.canvasWidth;
-                    }
-                    if (project.layout.editorWidth) {
-                        this.editorContainer.style.flex = project.layout.editorWidth;
-                    }
-                    if (project.layout.aspectRatio) {
-                        this.currentAspectRatio = project.layout.aspectRatio;
-                        this.aspectRatioSelect.value = this.currentAspectRatio;
-                        this.renderer.setAspectRatio(this.currentAspectRatio);
-                    }
-                }
-                
-                console.log('从LocalStorage加载成功');
+            if (!data) return;
+            const project = JSON.parse(data);
+            if (project.buffers && project.buffers.length > 0) {
+                this.loadProjectBuffers(project.buffers);
             }
+            this.pendingProjectLayout = project.layout || null;
         } catch (error) {
             console.error('从LocalStorage加载失败:', error);
         }
     }
-    
-    // 加载CRT状态
+
+    loadProjectBuffers(records) {
+        this.buffers.clear();
+        this.tabManager.clear();
+        this.nodeView.clear();
+        Array.from(this.renderer.renderBuffers.keys()).forEach((name) => {
+            this.renderer.deleteRenderBuffer(name);
+        });
+        this.renderer.passConfigs.clear();
+        if (this.renderer.program) {
+            this.renderer.gl.deleteProgram(this.renderer.program);
+            this.renderer.program = null;
+        }
+
+        const list = records || [];
+        const passIds = list
+            .map((buffer) => buffer.id || this.bufferId(buffer.name))
+            .filter((id) => id !== 'common' && id !== 'main');
+
+        list.forEach((buffer) => {
+            const id = buffer.id || this.bufferId(buffer.name);
+            let channels = normalizeChannels(buffer.channels);
+            if (!channels) {
+                const deps = buffer.dependencies || [];
+                channels = deps.length > 0
+                    ? channelsFromIds(deps)
+                    : channelsFromIds(passIds.filter((passId) => passId !== id));
+            }
+            this.createBuffer(buffer.name, buffer.code, buffer.dependencies || [], {
+                channels,
+                resolution: buffer.resolution || null,
+                isCommon: buffer.isCommon || id === 'common',
+                activate: false
+            });
+        });
+        this.ensureCommonBuffer();
+        this.preloadAllImages();
+        const first = list[0];
+        if (first) this.tabManager.switchTab(first.id || this.bufferId(first.name));
+
+        list.forEach((buffer) => {
+            const id = buffer.id || this.bufferId(buffer.name);
+            if (id !== 'main' && id !== 'common') this.compileShader(id);
+        });
+        if (this.buffers.has('main')) this.compileShader('main');
+    }
+
     loadCRTState() {
-        try {
-            const crtState = localStorage.getItem('shader-renderer-crt-enabled');
-            if (crtState !== null) {
-                this.crtEnabled = crtState === 'true';
-                
-                if (this.crtEnabled) {
-                    this.canvasContainer.classList.remove('crt-disabled');
-                    this.toggleCRTBtn.querySelector('span:last-child').textContent = 'CRT ON';
-                } else {
-                    this.canvasContainer.classList.add('crt-disabled');
-                    this.toggleCRTBtn.querySelector('span:last-child').textContent = 'CRT OFF';
-                }
-            }
-        } catch (error) {
-            console.error('加载CRT状态失败:', error);
-        }
+        const crtState = localStorage.getItem('shader-renderer-crt-enabled');
+        if (crtState === null) return;
+        this.crtEnabled = crtState === 'true';
+        this.canvasContainer.classList.toggle('crt-disabled', !this.crtEnabled);
+        this.toggleCRTBtn.querySelector('span:last-child').textContent = this.crtEnabled ? 'CRT ON' : 'CRT OFF';
     }
-    
-    // 加载编辑器显隐状态
+
     loadEditorState() {
-        try {
-            const editorState = localStorage.getItem('shader-renderer-editor-visible');
-            if (editorState !== null) {
-                this.editorVisible = editorState === 'true';
-                
-                if (!this.editorVisible) {
-                    // 隐藏编辑器
-                    this.editorContainer.style.display = 'none';
-                    this.resizer.style.display = 'none';
-                    this.canvasContainer.style.flex = '1 1 100%';
-                    this.toggleEditorBtn.querySelector('span:last-child').textContent = 'SHOW';
-                }
+        const editorState = localStorage.getItem('shader-renderer-editor-visible');
+        if (editorState === null) return;
+        this.editorVisible = editorState === 'true';
+    }
+
+    parseSplit(layout) {
+        if (!layout) return 0.5;
+        if (typeof layout.splitRatio === 'number' && !Number.isNaN(layout.splitRatio)) {
+            return clamp(layout.splitRatio, 0.2, 0.8);
+        }
+        if (typeof layout.canvasWidth === 'string') {
+            const value = parseFloat(layout.canvasWidth);
+            if (!Number.isNaN(value)) {
+                return clamp(value > 1 ? value / 100 : value, 0.2, 0.8);
             }
+        }
+        return 0.5;
+    }
+
+    loadLayoutPreference() {
+        let layout = null;
+        try {
+            const raw = localStorage.getItem('shader-renderer-layout');
+            if (raw) layout = JSON.parse(raw);
         } catch (error) {
-            console.error('加载编辑器显隐状态失败:', error);
+            layout = null;
+        }
+        if (!layout) layout = this.pendingProjectLayout;
+        if (!layout) return;
+        this.splitRatio = this.parseSplit(layout);
+        if (layout.aspectRatio && this.aspectRatioSelect.querySelector(`option[value="${layout.aspectRatio}"]`)) {
+            this.currentAspectRatio = layout.aspectRatio;
+            this.aspectRatioSelect.value = layout.aspectRatio;
+            this.renderer.setAspectRatio(layout.aspectRatio);
+        }
+        if (layout.renderScale) {
+            const scale = String(layout.renderScale);
+            if (this.renderScaleSelect.querySelector(`option[value="${scale}"]`)) {
+                this.renderScaleSelect.value = scale;
+                this.renderer.setRenderScale(parseFloat(scale));
+            }
         }
     }
-    
-    // 保存布局偏好
+
     saveLayoutPreference() {
         try {
-            // 保存到单独的布局配置中
-            const layout = {
-                canvasWidth: this.canvasContainer.style.flex,
-                editorWidth: this.editorContainer.style.flex,
-                aspectRatio: this.currentAspectRatio
-            };
+            const layout = this.layoutData();
             localStorage.setItem('shader-renderer-layout', JSON.stringify(layout));
-            
-            // 同时保存到项目配置中
             const data = localStorage.getItem('shader-renderer-project');
-            
             if (data) {
                 const project = JSON.parse(data);
                 project.layout = layout;
-                
                 localStorage.setItem('shader-renderer-project', JSON.stringify(project));
             }
         } catch (error) {
             console.error('保存布局偏好失败:', error);
         }
     }
-    
-    // 导出项目
+
     exportProject() {
-        const data = {
-            version: '1.0',
-            buffers: Array.from(this.buffers.values())
-        };
-        
-        const json = JSON.stringify(data, null, 2);
+        const json = JSON.stringify(this.projectData(), null, 2);
         const blob = new Blob([json], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
-        
-        // 弹出输入框让用户自定义文件名
-        const fileName = prompt('请输入导出文件名:', 'shader-project');
-        
-        if (!fileName) {
-            // 用户取消输入
-            URL.revokeObjectURL(url);
-            return;
-        }
-        
-        // 确保文件名以 .json 结尾
-        const finalFileName = fileName.endsWith('.json') ? fileName : fileName + '.json';
-        
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = finalFileName;
-        a.click();
-        
+        const typed = (this.exportName.value || 'shader-project').trim() || 'shader-project';
+        const fileName = typed.endsWith('.json') ? typed : typed + '.json';
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName;
+        link.click();
         URL.revokeObjectURL(url);
-        
-        this.showCompileStatus('Export Success', 'success');
-        console.log('导出项目成功:', finalFileName);
+        this.showCompileStatus('EXPORTED', 'success');
     }
-    
-    // 导入项目
+
     importProject(file) {
         if (!file) return;
-        
         const reader = new FileReader();
-        
-        reader.onload = (e) => {
+        reader.onload = (event) => {
             try {
-                const data = JSON.parse(e.target.result);
-                
-                // 清空现有缓存
-                this.buffers.clear();
-                this.tabManager.clear();
-                this.nodeView.clear();
-                
-                // 加载缓存
-                if (data.buffers && data.buffers.length > 0) {
-                    // 先创建所有 buffer（包括渲染缓存）
-                    data.buffers.forEach(buffer => {
-                        this.createBuffer(buffer.name, buffer.code, buffer.dependencies || []);
-                    });
-                    
-                    // 确保存在 common
-                    this.ensureCommonBuffer();
-                    
-                    // 然后编译非 main 的 buffer（跳过 common）
-                    data.buffers.forEach(buffer => {
-                        if (buffer.id !== 'main' && buffer.id !== 'common') {
-                            this.compileShader(buffer.id);
-                        }
-                    });
-                    
-                    // 最后编译 main（会自动注入 common）
-                    const mainBuffer = data.buffers.find(buffer => buffer.id === 'main');
-                    if (mainBuffer) {
-                        this.compileShader(mainBuffer.id);
-                    }
-                    
-                    // 切换到第一个标签页
-                    const firstBuffer = data.buffers[0];
-                    this.tabManager.switchTab(firstBuffer.id);
-                } else {
-                    this.ensureCommonBuffer();
-                }
-                
-                this.showCompileStatus('Import Success', 'success');
-                console.log('导入项目成功');
+                const data = JSON.parse(event.target.result);
+                if (!data.buffers) throw new Error('缺少 buffers');
+                this.loadProjectBuffers(data.buffers);
+                this.showCompileStatus('IMPORTED', 'success');
             } catch (error) {
-                this.showCompileStatus('Import Failed: ' + error.message, 'error');
-                console.error('导入项目失败:', error);
+                this.showCompileStatus('IMPORT FAIL', 'error');
+                console.error(error);
             }
         };
-        
         reader.readAsText(file);
-        
-        // 清空文件选择
         this.importFile.value = '';
     }
-    
-    // 清理资源
+
     dispose() {
-        // 断开 ResizeObserver
-        if (this.canvasResizeObserver) {
-            this.canvasResizeObserver.disconnect();
-            this.canvasResizeObserver = null;
-            console.log('canvasContainer ResizeObserver 已断开');
-        }
-        
-        // 清理其他资源
-        if (this.editor) {
-            this.editor.dispose();
-        }
-        
-        if (this.renderer) {
-            this.renderer.stop();
-        }
-        
-        console.log('ShaderApp 资源已清理');
+        if (this.canvasResizeObserver) this.canvasResizeObserver.disconnect();
+        if (this.editor) this.editor.dispose();
+        if (this.renderer) this.renderer.dispose();
     }
 }
 
-// 启动应用
-document.addEventListener('DOMContentLoaded', async () => {
+document.addEventListener('DOMContentLoaded', () => {
     window.app = new ShaderApp();
 });

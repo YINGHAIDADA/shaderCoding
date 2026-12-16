@@ -1,7 +1,10 @@
 // WebGL渲染引擎核心
+const MAX_TEXTURE_EDGE = 2048;
+
 export class WebGLRenderer {
     constructor(canvas) {
         this.canvas = canvas;
+        this.stage = canvas.parentElement;
         this.gl = null;
         this.isWebGL2 = false;
         this.program = null;
@@ -12,42 +15,55 @@ export class WebGLRenderer {
         this.startTime = 0;
         this.currentTime = 0;
         this.pausedTime = 0;
+        this.timeDelta = 0;
         this.frameCount = 0;
         this.lastFrameTime = 0;
         this.fps = 0;
         this.fpsFrames = 0;
         this.fpsTime = 0;
         this.mousePos = { x: 0, y: 0, z: 0, w: 0 };
+        this.mouseDown = false;
         this.uniforms = {};
         this.renderBuffers = new Map();
-        this.activeBuffer = null;
+        this.passConfigs = new Map();
+        this.imageTextures = new Map();
+        this.imageLoads = new Map();
+        this.samplers = new Map();
         this.errorCallback = null;
         this.renderCallback = null;
-        this.aspectRatio = 16 / 9; // 默认16:9
+        this.aspectRatio = 16 / 9;
+        this.renderScale = 1;
+        this.sampleRate = 44100;
+        this.blackTexture = null;
+        this.keyboardTexture = null;
+        this.keyDown = new Uint8Array(256);
+        this.keyToggle = new Uint8Array(256);
+        this.keyEdge = new Uint8Array(256);
+        this.keyboardDirty = true;
+        this.screenPrev = null;
+        this.screenPrevWidth = 0;
+        this.screenPrevHeight = 0;
 
         this.initWebGL();
         this.setupMouseTracking();
+        this.setupKeyboard();
         this.setupContextLoss();
     }
 
-    // 初始化WebGL上下文
     initWebGL() {
         try {
-            // 尝试获取WebGL2上下文
             this.gl = this.canvas.getContext("webgl2", {
                 alpha: false,
-                antialias: true,
+                antialias: false,
                 preserveDrawingBuffer: false,
                 powerPreference: "high-performance",
             });
-
             this.isWebGL2 = !!this.gl;
 
             if (!this.gl) {
-                // 降级到WebGL1
                 this.gl = this.canvas.getContext("webgl", {
                     alpha: false,
-                    antialias: true,
+                    antialias: false,
                     preserveDrawingBuffer: false,
                     powerPreference: "high-performance",
                 });
@@ -58,16 +74,15 @@ export class WebGLRenderer {
                 throw new Error("浏览器不支持WebGL");
             }
 
-            // 设置视口
+            const gl = this.gl;
+            gl.disable(gl.DEPTH_TEST);
+            gl.disable(gl.BLEND);
+            this.createQuad();
+            this.blackTexture = this.createSolidTexture(0, 0, 0, 255);
+            this.createKeyboardTexture();
             this.resizeCanvas();
 
-            // 创建全屏四边形
-            this.createQuad();
-
-            console.log(
-                "WebGL初始化成功 -",
-                this.isWebGL2 ? "WebGL2" : "WebGL1"
-            );
+            console.log("WebGL初始化成功 -", this.isWebGL2 ? "WebGL2" : "WebGL1");
         } catch (error) {
             console.error("WebGL初始化失败:", error);
             if (this.errorCallback) {
@@ -76,184 +91,121 @@ export class WebGLRenderer {
         }
     }
 
-    // 创建全屏四边形
     createQuad() {
         const gl = this.gl;
-
-        // 顶点位置
         const positions = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
-
         const positionBuffer = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
-
         this.buffers.set("position", positionBuffer);
     }
 
-    // 编译shader
+    createSolidTexture(r, g, b, a) {
+        const gl = this.gl;
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        this.setTextureComplete(texture);
+        gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            1,
+            1,
+            0,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            new Uint8Array([r, g, b, a])
+        );
+        return texture;
+    }
+
+    setTextureComplete(texture) {
+        const gl = this.gl;
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+
+    createKeyboardTexture() {
+        const gl = this.gl;
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            256,
+            3,
+            0,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            new Uint8Array(256 * 3 * 4)
+        );
+        this.keyboardTexture = texture;
+    }
+
     compileShader(source, type) {
         const gl = this.gl;
         const shader = gl.createShader(type);
-
         gl.shaderSource(shader, source);
         gl.compileShader(shader);
-
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
             const info = gl.getShaderInfoLog(shader);
             gl.deleteShader(shader);
             throw new Error(info);
         }
-
         return shader;
     }
 
-    // 链接程序
     linkProgram(vertexShader, fragmentShader) {
         const gl = this.gl;
         const program = gl.createProgram();
-
         gl.attachShader(program, vertexShader);
         gl.attachShader(program, fragmentShader);
         gl.linkProgram(program);
-
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
             const info = gl.getProgramInfoLog(program);
             gl.deleteProgram(program);
             throw new Error(info);
         }
-
         return program;
     }
 
-    // 编译并设置shader程序
     setShader(fragmentSource, bufferName = "main") {
         const gl = this.gl;
-
         try {
-            // 根据WebGL版本选择顶点shader
-            let vertexSource;
-            if (this.isWebGL2) {
-                vertexSource = `#version 300 es
-                in vec2 position;
-                void main() {
-                    gl_Position = vec4(position, 0.0, 1.0);
-                }
-                `;
-            } else {
-                vertexSource = `
-                attribute vec2 position;
-                void main() {
-                    gl_Position = vec4(position, 0.0, 1.0);
-                }
-                `;
-            }
-
-            // 处理片段着色器：如果是WebGL2且着色器未声明版本，自动添加版本声明
-            let processedFragmentSource = fragmentSource;
-            if (this.isWebGL2) {
-                // 检查是否已经有版本声明
-                if (!fragmentSource.trim().startsWith("#version")) {
-                    console.log("为WebGL2着色器添加版本声明");
-
-                    // 提取precision声明（如果有的话）
-                    const precisionMatch = fragmentSource.match(
-                        /^\s*precision\s+\w+\s+float\s*;/m
-                    );
-                    let versionHeader = "#version 300 es\n";
-
-                    if (precisionMatch) {
-                        // 如果有precision声明，将其移到版本声明之后
-                        versionHeader += precisionMatch[0] + "\n";
-                        // 从原始代码中移除precision声明
-                        processedFragmentSource = fragmentSource.replace(
-                            precisionMatch[0],
-                            ""
-                        );
-                    } else {
-                        // 如果没有precision声明，添加默认的
-                        versionHeader += "precision highp float;\n";
-                    }
-
-                    processedFragmentSource =
-                        versionHeader + processedFragmentSource;
-                }
-
-                // WebGL2需要将texture2D替换为texture
-                processedFragmentSource = processedFragmentSource.replace(
-                    /texture2D\s*\(/g,
-                    "texture("
-                );
-
-                // 替换varying为in（片段着色器）
-                processedFragmentSource = processedFragmentSource.replace(
-                    /\bvarying\b/g,
-                    "in"
-                );
-
-                // 添加out变量如果使用了gl_FragColor
-                if (processedFragmentSource.includes("gl_FragColor")) {
-                    // 在precision之后添加out声明
-                    const lines = processedFragmentSource.split("\n");
-                    let insertIndex = 0;
-
-                    // 找到precision声明之后的位置
-                    for (let i = 0; i < lines.length; i++) {
-                        if (lines[i].includes("precision")) {
-                            insertIndex = i + 1;
-                            break;
-                        }
-                    }
-
-                    // 如果找不到precision，在version之后插入
-                    if (insertIndex === 0) {
-                        for (let i = 0; i < lines.length; i++) {
-                            if (lines[i].includes("#version")) {
-                                insertIndex = i + 1;
-                                break;
-                            }
-                        }
-                    }
-
-                    // 插入out声明
-                    lines.splice(insertIndex, 0, "out vec4 fragColor;");
-                    processedFragmentSource = lines.join("\n");
-
-                    // 替换gl_FragColor为fragColor
-                    processedFragmentSource = processedFragmentSource.replace(
-                        /gl_FragColor/g,
-                        "fragColor"
-                    );
-                }
-            }
-
-            // 编译shader
-            const vertexShader = this.compileShader(
-                vertexSource,
-                gl.VERTEX_SHADER
-            );
-            const fragmentShader = this.compileShader(
-                processedFragmentSource,
-                gl.FRAGMENT_SHADER
-            );
-
-            // 链接程序
+            const vertexSource = this.isWebGL2
+                ? `#version 300 es
+in vec2 position;
+void main() {
+    gl_Position = vec4(position, 0.0, 1.0);
+}
+`
+                : `
+attribute vec2 position;
+void main() {
+    gl_Position = vec4(position, 0.0, 1.0);
+}
+`;
+            const vertexShader = this.compileShader(vertexSource, gl.VERTEX_SHADER);
+            const fragmentShader = this.compileShader(fragmentSource, gl.FRAGMENT_SHADER);
             const program = this.linkProgram(vertexShader, fragmentShader);
-
-            // 清理shader对象
             gl.deleteShader(vertexShader);
             gl.deleteShader(fragmentShader);
 
-            // 获取attribute和uniform位置
             const positionLocation = gl.getAttribLocation(program, "position");
-
-            // 存储程序信息
             const programInfo = {
-                program: program,
-                positionLocation: positionLocation,
+                program,
+                positionLocation,
                 uniforms: this.getUniformLocations(program),
             };
 
-            // 如果是渲染缓存，存储到对应的缓存中
             if (this.renderBuffers.has(bufferName)) {
                 const renderBuffer = this.renderBuffers.get(bufferName);
                 if (renderBuffer.program) {
@@ -261,14 +213,7 @@ export class WebGLRenderer {
                 }
                 renderBuffer.program = program;
                 renderBuffer.programInfo = programInfo;
-                console.log(
-                    "设置渲染缓存程序:",
-                    bufferName,
-                    "programInfo:",
-                    programInfo
-                );
             } else {
-                // 主程序
                 if (this.program) {
                     gl.deleteProgram(this.program);
                 }
@@ -276,76 +221,51 @@ export class WebGLRenderer {
                 this.positionLocation = positionLocation;
                 this.uniforms = programInfo.uniforms;
             }
-
-            console.log(
-                "Shader编译成功:",
-                bufferName,
-                "Program:",
-                program,
-                "PositionLocation:",
-                positionLocation
-            );
             return { success: true };
         } catch (error) {
             console.error("Shader编译失败:", error);
-            return { success: false, error: error.message };
+            return { success: false, error: String(error.message || error).replace(/\0/g, '').trim() };
         }
     }
 
-    // 获取所有uniform位置
     getUniformLocations(program) {
         const gl = this.gl;
         const uniforms = {};
-
-        const uniformCount = gl.getProgramParameter(
-            program,
-            gl.ACTIVE_UNIFORMS
-        );
-        console.log("活跃 uniform 数量:", uniformCount);
+        const uniformCount = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
         for (let i = 0; i < uniformCount; i++) {
             const info = gl.getActiveUniform(program, i);
-            console.log(
-                "Uniform:",
-                info.name,
-                "类型:",
-                info.type,
-                "大小:",
-                info.size
-            );
-            const location = gl.getUniformLocation(program, info.name);
-            uniforms[info.name] = location;
+            if (!info) continue;
+            const bracket = info.name.indexOf("[");
+            const name = bracket === -1 ? info.name : info.name.slice(0, bracket);
+            if (uniforms[name] === undefined) {
+                uniforms[name] = gl.getUniformLocation(program, name);
+            }
         }
-
         return uniforms;
     }
 
-    // 设置uniform值
-    setUniforms(programInfo) {
+    setUniforms(programInfo, pass) {
         const gl = this.gl;
         const uniforms = programInfo.uniforms;
+        const set1f = (name, value) => {
+            if (uniforms[name]) gl.uniform1f(uniforms[name], value);
+        };
+        const frameRate = this.timeDelta > 1e-4
+            ? 1 / this.timeDelta
+            : (this.fps || 60);
 
-        // iTime
-        if (uniforms.iTime !== undefined) {
-            gl.uniform1f(uniforms.iTime, this.currentTime);
+        set1f("iTime", this.currentTime);
+        set1f("iTimeDelta", this.timeDelta);
+        set1f("iFrameRate", frameRate);
+        set1f("iSampleRate", this.sampleRate);
+
+        if (uniforms.iResolution) {
+            gl.uniform3f(uniforms.iResolution, pass.width, pass.height, 1);
         }
-
-        // iResolution
-        if (uniforms.iResolution !== undefined) {
-            gl.uniform3f(
-                uniforms.iResolution,
-                this.canvas.width,
-                this.canvas.height,
-                1.0
-            );
-        }
-
-        // iFrame
-        if (uniforms.iFrame !== undefined) {
+        if (uniforms.iFrame) {
             gl.uniform1i(uniforms.iFrame, this.frameCount);
         }
-
-        // iMouse
-        if (uniforms.iMouse !== undefined) {
+        if (uniforms.iMouse) {
             gl.uniform4f(
                 uniforms.iMouse,
                 this.mousePos.x,
@@ -354,76 +274,73 @@ export class WebGLRenderer {
                 this.mousePos.w
             );
         }
-
-        // iChannelN (渲染缓存纹理)
+        if (uniforms.iDate) {
+            const date = this.currentDate();
+            gl.uniform4f(uniforms.iDate, date[0], date[1], date[2], date[3]);
+        }
+        if (uniforms.iChannelTime && pass.metrics) {
+            gl.uniform1fv(uniforms.iChannelTime, pass.metrics.times);
+        }
+        if (uniforms.iChannelResolution && pass.metrics) {
+            gl.uniform3fv(uniforms.iChannelResolution, pass.metrics.resolutions);
+        }
         for (let i = 0; i < 4; i++) {
-            const uniformName = `iChannel${i}`;
-            if (uniforms[uniformName] !== undefined) {
-                gl.uniform1i(uniforms[uniformName], i);
+            const name = `iChannel${i}`;
+            if (uniforms[name]) {
+                gl.uniform1i(uniforms[name], i);
             }
         }
     }
 
-    // 渲染单帧
+    currentDate() {
+        const now = new Date();
+        const seconds = now.getHours() * 3600
+            + now.getMinutes() * 60
+            + now.getSeconds()
+            + now.getMilliseconds() / 1000;
+        return [now.getFullYear(), now.getMonth() + 1, now.getDate(), seconds];
+    }
+
     render() {
         const gl = this.gl;
-
         if (!this.program && this.renderBuffers.size === 0) {
-            console.warn("没有可用的shader程序");
             return;
         }
 
-        // 更新时间和帧数（只在非暂停状态下更新）
         if (!this.isPaused) {
-            this.currentTime = (performance.now() - this.startTime) / 1000.0;
+            const nextTime = (performance.now() - this.startTime) / 1000;
+            this.timeDelta = Math.max(0, nextTime - this.currentTime);
+            this.currentTime = nextTime;
             this.frameCount++;
+        } else {
+            this.timeDelta = 0;
         }
 
-        // 更新FPS
         this.updateFPS();
+        this.uploadKeyboard();
 
-        // 渲染所有缓存（按依赖顺序）
-        const sortedBuffers = this.topologicalSort();
-        sortedBuffers.forEach((bufferName, index) => {
-            this.renderBuffer(bufferName, index);
+        this.topologicalSort().forEach((name) => {
+            this.renderBuffer(name);
         });
 
-        // 渲染主画布
         if (this.program) {
+            const channels = this.channelsFor("main");
+            const metrics = this.measureChannels(channels, "main");
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-
-            // 清空画布
-            gl.clearColor(0.0, 0.0, 0.0, 1.0);
+            gl.clearColor(0, 0, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT);
-
             gl.useProgram(this.program);
-
-            // 设置顶点属性
-            const positionBuffer = this.buffers.get("position");
-            gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
-
-            gl.enableVertexAttribArray(this.positionLocation);
-            gl.vertexAttribPointer(
-                this.positionLocation,
-                2,
-                gl.FLOAT,
-                false,
-                0,
-                0
+            this.bindPosition(this.positionLocation);
+            this.bindChannelTextures(channels, "main");
+            this.setUniforms(
+                { uniforms: this.uniforms },
+                { width: this.canvas.width, height: this.canvas.height, metrics }
             );
-
-            // 设置uniforms
-            this.setUniforms({ uniforms: this.uniforms });
-
-            // 绑定渲染缓存纹理
-            this.bindBufferTextures();
-
-            // 绘制
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            this.copyScreenHistory();
         }
 
-        // 调用渲染回调
         if (this.renderCallback) {
             this.renderCallback({
                 fps: this.fps,
@@ -435,154 +352,196 @@ export class WebGLRenderer {
         }
     }
 
-    // 渲染单个缓存
-    renderBuffer(bufferName, bufferIndex = -1) {
+    renderBuffer(bufferName) {
         const gl = this.gl;
         const renderBuffer = this.renderBuffers.get(bufferName);
-
         if (!renderBuffer || !renderBuffer.program) {
             return;
         }
 
-        // 绑定帧缓冲
-        gl.bindFramebuffer(gl.FRAMEBUFFER, renderBuffer.framebuffer);
+        const target = renderBuffer.targets[renderBuffer.writeIndex];
+        const channels = this.channelsFor(bufferName);
+        const metrics = this.measureChannels(channels, bufferName);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
         gl.viewport(0, 0, renderBuffer.width, renderBuffer.height);
-
-        // 使用程序
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(renderBuffer.program);
-
-        // 设置顶点属性
-        const positionBuffer = this.buffers.get("position");
-        gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
-
-        gl.enableVertexAttribArray(renderBuffer.programInfo.positionLocation);
-        gl.vertexAttribPointer(
-            renderBuffer.programInfo.positionLocation,
-            2,
-            gl.FLOAT,
-            false,
-            0,
-            0
-        );
-
-        // 设置uniforms
-        this.setUniforms(renderBuffer.programInfo);
-
-        // 绑定依赖的缓存纹理
-        this.bindBufferTextures(
-            renderBuffer.dependencies,
-            bufferName,
-            renderBuffer.programInfo,
-            bufferIndex
-        );
-
-        // 绘制
+        this.bindPosition(renderBuffer.programInfo.positionLocation);
+        this.bindChannelTextures(channels, bufferName);
+        this.setUniforms(renderBuffer.programInfo, {
+            width: renderBuffer.width,
+            height: renderBuffer.height,
+            metrics,
+        });
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        // 如果使用了iChannel{bufferIndex}，复制当前帧到prevTexture用于temporal accumulation
-        if (
-            renderBuffer.programInfo.uniforms[`iChannel${bufferIndex}`] !==
-            undefined
-        ) {
-            gl.bindTexture(gl.TEXTURE_2D, renderBuffer.prevTexture);
-            gl.copyTexSubImage2D(
-                gl.TEXTURE_2D,
-                0,
-                0,
-                0,
-                0,
-                0,
-                renderBuffer.width,
-                renderBuffer.height
-            );
-        }
+        renderBuffer.readIndex = renderBuffer.writeIndex;
+        renderBuffer.writeIndex = 1 - renderBuffer.writeIndex;
     }
 
-    // 绑定渲染缓存纹理
-    bindBufferTextures(
-        dependencies = [],
-        bufferName = null,
-        programInfo = null,
-        bufferIndex = -1
-    ) {
+    bindPosition(location) {
         const gl = this.gl;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.get("position"));
+        gl.enableVertexAttribArray(location);
+        gl.vertexAttribPointer(location, 2, gl.FLOAT, false, 0, 0);
+    }
 
-        if (bufferName) {
-            // 绑定其他纹理
-            let texturesToBind = [];
+    channelsFor(name) {
+        const config = this.passConfigs.get(name);
+        return config && config.channels ? config.channels : [];
+    }
 
-            if (dependencies.length > 0) {
-                dependencies.forEach((dep) => {
-                    if (this.renderBuffers.has(dep) && dep !== bufferName) {
-                        texturesToBind.push(
-                            this.renderBuffers.get(dep).texture
-                        );
+    measureChannels(channels, selfName) {
+        const times = new Float32Array(4);
+        const resolutions = new Float32Array(12);
+        for (let i = 0; i < 4; i++) {
+            const slot = channels[i] || { type: "none" };
+            const size = this.channelSize(slot, selfName);
+            times[i] = size.time;
+            resolutions[i * 3] = size.width;
+            resolutions[i * 3 + 1] = size.height;
+            resolutions[i * 3 + 2] = 1;
+        }
+        return { times, resolutions };
+    }
+
+    channelSize(slot, selfName) {
+        if (slot.type === "buffer" && slot.id) {
+            if (slot.id === "main") {
+                return {
+                    width: this.screenPrevWidth || this.canvas.width || 1,
+                    height: this.screenPrevHeight || this.canvas.height || 1,
+                    time: this.currentTime,
+                };
+            }
+            const buffer = this.renderBuffers.get(slot.id);
+            if (buffer) {
+                return { width: buffer.width, height: buffer.height, time: this.currentTime };
+            }
+        }
+        if (slot.type === "image" && slot.imageUrl && this.imageTextures.has(slot.imageUrl)) {
+            const image = this.imageTextures.get(slot.imageUrl);
+            return { width: image.width, height: image.height, time: 0 };
+        }
+        if (slot.type === "keyboard") {
+            return { width: 256, height: 3, time: this.currentTime };
+        }
+        return { width: 1, height: 1, time: 0 };
+    }
+
+    bindChannelTextures(channels, selfName) {
+        const gl = this.gl;
+        for (let i = 0; i < 4; i++) {
+            const slot = channels[i] || { type: "none" };
+            let texture = this.blackTexture;
+            let wrap = slot.wrap === "repeat" ? "repeat" : "clamp";
+            let filter = slot.filter === "nearest" ? "nearest" : "linear";
+            let width = 1;
+            let height = 1;
+
+            if (slot.type === "buffer" && slot.id) {
+                if (slot.id === selfName && selfName !== "main") {
+                    const buffer = this.renderBuffers.get(selfName);
+                    if (buffer) {
+                        texture = buffer.targets[buffer.readIndex].texture;
+                        width = buffer.width;
+                        height = buffer.height;
                     }
-                });
-            } else {
-                for (const [name, buffer] of this.renderBuffers) {
-                    if (name !== bufferName) {
-                        texturesToBind.push(buffer.texture);
+                } else if (slot.id === "main") {
+                    if (this.screenPrev) {
+                        texture = this.screenPrev;
+                        width = this.screenPrevWidth;
+                        height = this.screenPrevHeight;
                     }
+                } else if (this.renderBuffers.has(slot.id)) {
+                    const buffer = this.renderBuffers.get(slot.id);
+                    texture = buffer.targets[buffer.readIndex].texture;
+                    width = buffer.width;
+                    height = buffer.height;
                 }
+            } else if (slot.type === "image" && slot.imageUrl && this.imageTextures.has(slot.imageUrl)) {
+                const image = this.imageTextures.get(slot.imageUrl);
+                texture = image.texture;
+                width = image.width;
+                height = image.height;
+            } else if (slot.type === "keyboard") {
+                texture = this.keyboardTexture;
+                width = 256;
+                height = 3;
+                filter = "nearest";
             }
 
-            texturesToBind.forEach((tex, index) => {
-                if (index < 4) {
-                    gl.activeTexture(gl.TEXTURE0 + index);
-                    gl.bindTexture(gl.TEXTURE_2D, tex);
-                }
-            });
+            if (!this.isWebGL2 && wrap === "repeat" && (!this.isPowerOfTwo(width) || !this.isPowerOfTwo(height))) {
+                wrap = "clamp";
+            }
 
-            // 如果使用了iChannel{bufferIndex}，绑定prevTexture用于temporal accumulation
-            if (
-                programInfo &&
-                bufferIndex >= 0 &&
-                programInfo.uniforms[`iChannel${bufferIndex}`] !== undefined
-            ) {
-                gl.activeTexture(gl.TEXTURE0 + bufferIndex);
-                gl.bindTexture(
-                    gl.TEXTURE_2D,
-                    this.renderBuffers.get(bufferName).prevTexture
-                );
-            }
-        } else {
-            // 对于主渲染，绑定所有纹理
-            let index = 0;
-            for (const [name, buffer] of this.renderBuffers) {
-                if (index < 4) {
-                    gl.activeTexture(gl.TEXTURE0 + index);
-                    gl.bindTexture(gl.TEXTURE_2D, buffer.texture);
-                    index++;
-                }
-            }
+            gl.activeTexture(gl.TEXTURE0 + i);
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+            this.applySampler(i, wrap, filter);
         }
     }
 
-    // 拓扑排序（处理缓存依赖）
+    applySampler(unit, wrap, filter) {
+        const gl = this.gl;
+        const wrapMode = wrap === "repeat" ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+        const filterMode = filter === "nearest" ? gl.NEAREST : gl.LINEAR;
+        if (this.isWebGL2) {
+            const key = wrap + ":" + filter;
+            let sampler = this.samplers.get(key);
+            if (!sampler) {
+                sampler = gl.createSampler();
+                gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, filterMode);
+                gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, filterMode);
+                gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, wrapMode);
+                gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, wrapMode);
+                this.samplers.set(key, sampler);
+            }
+            gl.bindSampler(unit, sampler);
+            return;
+        }
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filterMode);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filterMode);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapMode);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapMode);
+    }
+
+    isPowerOfTwo(value) {
+        return value > 0 && (value & (value - 1)) === 0;
+    }
+
+    dependenciesOf(name) {
+        const deps = [];
+        this.channelsFor(name).forEach((slot) => {
+            if (
+                slot
+                && slot.type === "buffer"
+                && slot.id
+                && slot.id !== name
+                && slot.id !== "main"
+                && this.renderBuffers.has(slot.id)
+                && !deps.includes(slot.id)
+            ) {
+                deps.push(slot.id);
+            }
+        });
+        return deps;
+    }
+
     topologicalSort() {
         const sorted = [];
         const visited = new Set();
         const visiting = new Set();
 
         const visit = (name) => {
-            if (visited.has(name)) return;
+            if (visited.has(name) || !this.renderBuffers.has(name)) return;
             if (visiting.has(name)) {
                 console.warn("检测到循环依赖:", name);
                 return;
             }
-
             visiting.add(name);
-
-            const buffer = this.renderBuffers.get(name);
-            if (buffer && buffer.dependencies) {
-                for (const dep of buffer.dependencies) {
-                    if (this.renderBuffers.has(dep)) {
-                        visit(dep);
-                    }
-                }
-            }
-
+            this.dependenciesOf(name).forEach((dep) => visit(dep));
             visiting.delete(name);
             visited.add(name);
             sorted.push(name);
@@ -591,421 +550,457 @@ export class WebGLRenderer {
         for (const name of this.renderBuffers.keys()) {
             visit(name);
         }
-
         return sorted;
     }
 
-    // 更新FPS
     updateFPS() {
         const now = performance.now();
         this.fpsFrames++;
-
         if (now - this.fpsTime >= 1000) {
-            this.fps = Math.round(
-                (this.fpsFrames * 1000) / (now - this.fpsTime)
-            );
+            this.fps = Math.round((this.fpsFrames * 1000) / (now - this.fpsTime));
             this.fpsFrames = 0;
             this.fpsTime = now;
         }
     }
 
-    // 渲染循环
     renderLoop() {
         if (!this.isRunning) return;
-
         this.render();
         requestAnimationFrame(() => this.renderLoop());
     }
 
-    // 开始渲染
     start() {
-        if (this.isRunning) return;
-
+        if (this.isRunning) {
+            if (this.isPaused) this.resume();
+            return;
+        }
         this.isRunning = true;
         this.isPaused = false;
         this.startTime = performance.now() - this.pausedTime * 1000;
         this.fpsTime = performance.now();
         this.fpsFrames = 0;
-
         this.renderLoop();
     }
 
-    // 暂停渲染
     pause() {
+        if (!this.isRunning || this.isPaused) return;
         this.isPaused = true;
         this.pausedTime = this.currentTime;
     }
 
-    // 继续渲染
     resume() {
         if (!this.isPaused) return;
-
         this.isPaused = false;
         this.startTime = performance.now() - this.pausedTime * 1000;
     }
 
-    // 停止渲染
+    setTime(time) {
+        const next = Math.max(0, time);
+        this.currentTime = next;
+        this.pausedTime = next;
+        this.startTime = performance.now() - next * 1000;
+        this.timeDelta = 0;
+    }
+
+    resetTime() {
+        this.setTime(0);
+        this.frameCount = 0;
+        this.clearOutputs();
+    }
+
     stop() {
         this.isRunning = false;
         this.isPaused = false;
-        this.currentTime = 0;
-        this.pausedTime = 0;
-        this.frameCount = 0;
-        this.startTime = performance.now();
-
-        // 清空画布
+        this.resetTime();
+        if (!this.gl) return;
         const gl = this.gl;
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
     }
 
-    // 调整画布大小
-    resizeCanvas() {
-        // 使用父容器的尺寸
-        const container = this.canvas.parentElement;
-        const containerWidth = container
-            ? container.clientWidth
-            : window.innerWidth;
-        const containerHeight = container
-            ? container.clientHeight
-            : window.innerHeight;
-
-        let width, height;
-
-        // 根据容器尺寸和当前宽高比计算最佳画布尺寸
-        const containerAspectRatio = containerWidth / containerHeight;
-
-        if (containerAspectRatio > this.aspectRatio) {
-            // 容器更宽，以高度为基准
-            height = containerHeight;
-            width = Math.floor(height * this.aspectRatio);
-        } else {
-            // 容器更高或相等，以宽度为基准
-            width = containerWidth;
-            height = Math.floor(width / this.aspectRatio);
+    setRenderScale(scale) {
+        const next = scale === 2 ? 2 : scale === 0.5 ? 0.5 : 1;
+        if (next === this.renderScale) {
+            this.resizeCanvas();
+            return;
         }
-
-        // 确保尺寸不为0且不超过容器
-        width = Math.max(Math.min(Math.floor(width), containerWidth), 1);
-        height = Math.max(Math.min(Math.floor(height), containerHeight), 1);
-
-        console.log(
-            "调整画布大小 (" + this.getAspectRatioString() + "):",
-            width,
-            "x",
-            height,
-            "容器:",
-            containerWidth,
-            "x",
-            containerHeight
-        );
-
-        if (this.canvas.width !== width || this.canvas.height !== height) {
-            this.canvas.width = width;
-            this.canvas.height = height;
-
-            // 设置canvas的CSS样式以居中显示，并确保不超出容器
-            this.canvas.style.width = width + "px";
-            this.canvas.style.height = height + "px";
-            this.canvas.style.maxWidth = "100%";
-            this.canvas.style.maxHeight = "100%";
-            this.canvas.style.margin = "auto";
-            this.canvas.style.display = "block";
-
-            if (this.gl) {
-                this.gl.viewport(0, 0, width, height);
-            }
-        }
+        this.renderScale = next;
+        this.resizeCanvas();
     }
 
-    // 设置画布宽高比
     setAspectRatio(ratioString) {
         const ratios = {
             "16:9": 16 / 9,
-            "1:1": 1 / 1,
+            "1:1": 1,
             "4:3": 4 / 3,
             "21:9": 21 / 9,
             "9:16": 9 / 16,
             "3:2": 3 / 2,
-            "2:1": 2 / 1,
+            "2:1": 2,
         };
-
-        if (ratios[ratioString]) {
-            this.aspectRatio = ratios[ratioString];
-            this.resizeCanvas();
-            console.log("设置画布比例:", ratioString, "=", this.aspectRatio);
-        } else {
-            console.warn("不支持的宽高比:", ratioString);
+        if (!ratios[ratioString]) return;
+        this.aspectRatio = ratios[ratioString];
+        if (this.stage) {
+            this.stage.style.setProperty("--aspect", String(this.aspectRatio));
         }
+        this.resizeCanvas();
     }
 
-    // 获取当前宽高比字符串
-    getAspectRatioString() {
-        const ratios = {
-            [16 / 9]: "16:9",
-            [1 / 1]: "1:1",
-            [4 / 3]: "4:3",
-            [21 / 9]: "21:9",
-            [9 / 16]: "9:16",
-            [3 / 2]: "3:2",
-            [2 / 1]: "2:1",
-        };
+    resizeCanvas() {
+        const stage = this.stage || this.canvas.parentElement;
+        const cssWidth = stage ? stage.clientWidth : 0;
+        const cssHeight = stage ? stage.clientHeight : 0;
+        if (cssWidth < 2 || cssHeight < 2 || !this.gl) return;
 
-        // 查找最接近的比例
-        let closestRatio = "16:9";
-        let minDiff = Infinity;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        let width = Math.max(1, Math.floor(cssWidth * dpr * this.renderScale));
+        let height = Math.max(1, Math.floor(cssHeight * dpr * this.renderScale));
+        const edge = Math.max(width, height);
+        if (edge > MAX_TEXTURE_EDGE) {
+            const fit = MAX_TEXTURE_EDGE / edge;
+            width = Math.max(1, Math.floor(width * fit));
+            height = Math.max(1, Math.floor(height * fit));
+        }
 
-        for (const [ratio, name] of Object.entries(ratios)) {
-            const diff = Math.abs(parseFloat(ratio) - this.aspectRatio);
-            if (diff < minDiff) {
-                minDiff = diff;
-                closestRatio = name;
+        this.canvas.style.width = "100%";
+        this.canvas.style.height = "100%";
+        if (this.canvas.width === width && this.canvas.height === height) {
+            return;
+        }
+
+        this.canvas.width = width;
+        this.canvas.height = height;
+        this.gl.viewport(0, 0, width, height);
+        this.ensureScreenPrev(width, height);
+
+        for (const [name, buffer] of this.renderBuffers) {
+            const config = this.passConfigs.get(name);
+            if (!config || !config.resolution) {
+                this.resizeRenderBuffer(name, width, height);
             }
         }
-
-        return closestRatio;
     }
 
-    // 设置鼠标追踪
+    resolveSize(resolution) {
+        if (resolution && resolution.width && resolution.height) {
+            return [
+                Math.max(1, Math.min(MAX_TEXTURE_EDGE, Math.floor(resolution.width))),
+                Math.max(1, Math.min(MAX_TEXTURE_EDGE, Math.floor(resolution.height))),
+            ];
+        }
+        return [
+            Math.max(1, this.canvas.width || 1),
+            Math.max(1, this.canvas.height || 1),
+        ];
+    }
+
+    ensureScreenPrev(width, height) {
+        if (this.screenPrev && this.screenPrevWidth === width && this.screenPrevHeight === height) {
+            return;
+        }
+        const gl = this.gl;
+        if (this.screenPrev) gl.deleteTexture(this.screenPrev);
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        this.setTextureComplete(texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        this.screenPrev = texture;
+        this.screenPrevWidth = width;
+        this.screenPrevHeight = height;
+    }
+
+    copyScreenHistory() {
+        if (!this.screenPrev) {
+            this.ensureScreenPrev(this.canvas.width, this.canvas.height);
+        }
+        const gl = this.gl;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindTexture(gl.TEXTURE_2D, this.screenPrev);
+        gl.copyTexSubImage2D(
+            gl.TEXTURE_2D,
+            0,
+            0,
+            0,
+            0,
+            0,
+            this.canvas.width,
+            this.canvas.height
+        );
+    }
+
+    pointerToResolution(event) {
+        const rect = this.canvas.getBoundingClientRect();
+        const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
+        const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
+        return {
+            x: (event.clientX - rect.left) * scaleX,
+            y: (rect.bottom - event.clientY) * scaleY,
+        };
+    }
+
     setupMouseTracking() {
-        let isMouseDown = false;
-
-        this.canvas.addEventListener("mousemove", (e) => {
-            const rect = this.canvas.getBoundingClientRect();
-            this.mousePos.x = e.clientX - rect.left;
-            this.mousePos.y = this.canvas.height - (e.clientY - rect.top);
-
-            if (isMouseDown) {
-                this.mousePos.z = this.mousePos.x;
-                this.mousePos.w = this.mousePos.y;
+        const move = (event) => {
+            const point = this.pointerToResolution(event);
+            this.mousePos.x = point.x;
+            this.mousePos.y = point.y;
+            if (this.mouseDown) {
+                this.mousePos.z = point.x;
+                this.mousePos.w = point.y;
             }
+        };
+        this.canvas.addEventListener("mousemove", move);
+        this.canvas.addEventListener("mousedown", (event) => {
+            this.mouseDown = true;
+            const point = this.pointerToResolution(event);
+            this.mousePos.x = point.x;
+            this.mousePos.y = point.y;
+            this.mousePos.z = Math.abs(point.x);
+            this.mousePos.w = point.y;
         });
+        const release = () => {
+            if (!this.mouseDown) return;
+            this.mouseDown = false;
+            this.mousePos.z = -Math.abs(this.mousePos.z);
+        };
+        window.addEventListener("mouseup", release);
+    }
 
-        this.canvas.addEventListener("mousedown", (e) => {
-            isMouseDown = true;
-            const rect = this.canvas.getBoundingClientRect();
-            this.mousePos.z = e.clientX - rect.left;
-            this.mousePos.w = this.canvas.height - (e.clientY - rect.top);
+    setupKeyboard() {
+        window.addEventListener("keydown", (event) => {
+            if (this.isTypingTarget(event.target) || event.repeat) return;
+            const code = event.keyCode & 255;
+            if (!code) return;
+            if (!this.keyDown[code]) {
+                this.keyEdge[code] = 255;
+                this.keyToggle[code] = this.keyToggle[code] ? 0 : 255;
+            }
+            this.keyDown[code] = 255;
+            this.keyboardDirty = true;
         });
-
-        this.canvas.addEventListener("mouseup", () => {
-            isMouseDown = false;
-            this.mousePos.z = 0;
-            this.mousePos.w = 0;
+        window.addEventListener("keyup", (event) => {
+            if (this.isTypingTarget(event.target)) return;
+            const code = event.keyCode & 255;
+            if (!code) return;
+            this.keyDown[code] = 0;
+            this.keyEdge[code] = 0;
+            this.keyboardDirty = true;
         });
     }
 
-    // 设置上下文丢失处理
-    setupContextLoss() {
-        this.canvas.addEventListener("webglcontextlost", (e) => {
-            e.preventDefault();
-            console.warn("WebGL上下文丢失");
-            this.isRunning = false;
+    isTypingTarget(target) {
+        if (!target || !target.tagName) return false;
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+        if (target.isContentEditable) return true;
+        return !!(target.closest && target.closest(".CodeMirror"));
+    }
 
+    uploadKeyboard() {
+        if (!this.keyboardDirty || !this.keyboardTexture) return;
+        const data = new Uint8Array(256 * 3 * 4);
+        for (let i = 0; i < 256; i++) {
+            data[i * 4] = this.keyDown[i];
+            data[i * 4 + 3] = 255;
+            data[(256 + i) * 4] = this.keyToggle[i];
+            data[(256 + i) * 4 + 3] = 255;
+            data[(512 + i) * 4] = this.keyEdge[i];
+            data[(512 + i) * 4 + 3] = 255;
+        }
+        const gl = this.gl;
+        gl.bindTexture(gl.TEXTURE_2D, this.keyboardTexture);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 3, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        this.keyEdge.fill(0);
+        this.keyboardDirty = false;
+    }
+
+    setupContextLoss() {
+        this.canvas.addEventListener("webglcontextlost", (event) => {
+            event.preventDefault();
+            this.isRunning = false;
             if (this.errorCallback) {
                 this.errorCallback("WebGL上下文丢失，请刷新页面");
             }
         });
-
         this.canvas.addEventListener("webglcontextrestored", () => {
-            console.log("WebGL上下文恢复");
             this.initWebGL();
         });
     }
 
-    // 创建渲染缓存
-    createRenderBuffer(name, width, height, dependencies = []) {
+    allocTarget(width, height) {
         const gl = this.gl;
-
-        // 创建纹理
         const texture = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, texture);
+        this.setTextureComplete(texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
-        // 设置纹理参数（先设置参数再分配存储）
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-        // 分配纹理存储
-        gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA,
-            width,
-            height,
-            0,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            null
-        );
-
-        // 创建 prevTexture
-        const prevTexture = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, prevTexture);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA,
-            width,
-            height,
-            0,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            null
-        );
-
-        // 创建帧缓冲
         const framebuffer = gl.createFramebuffer();
         gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-
-        // 附加纹理到帧缓冲
-        gl.framebufferTexture2D(
-            gl.FRAMEBUFFER,
-            gl.COLOR_ATTACHMENT0,
-            gl.TEXTURE_2D,
-            texture,
-            0
-        );
-
-        // 创建深度缓冲区（可选，但有助于某些情况）
-        const depthBuffer = gl.createRenderbuffer();
-        gl.bindRenderbuffer(gl.RENDERBUFFER, depthBuffer);
-        gl.renderbufferStorage(
-            gl.RENDERBUFFER,
-            gl.DEPTH_COMPONENT16,
-            width,
-            height
-        );
-        gl.framebufferRenderbuffer(
-            gl.FRAMEBUFFER,
-            gl.DEPTH_ATTACHMENT,
-            gl.RENDERBUFFER,
-            depthBuffer
-        );
-
-        // 检查帧缓冲状态
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
         const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         if (status !== gl.FRAMEBUFFER_COMPLETE) {
-            console.error("帧缓冲创建失败:", status);
-
-            // 提供更详细的错误信息
-            let errorMsg = "帧缓冲创建失败: ";
-            switch (status) {
-                case gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT:
-                    errorMsg += "FRAMEBUFFER_INCOMPLETE_ATTACHMENT (36054)";
-                    break;
-                case gl.FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT:
-                    errorMsg += "FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT";
-                    break;
-                case gl.FRAMEBUFFER_INCOMPLETE_DIMENSIONS:
-                    errorMsg += "FRAMEBUFFER_INCOMPLETE_DIMENSIONS";
-                    break;
-                case gl.FRAMEBUFFER_UNSUPPORTED:
-                    errorMsg += "FRAMEBUFFER_UNSUPPORTED";
-                    break;
-                default:
-                    errorMsg += "UNKNOWN ERROR (" + status + ")";
-            }
-
-            console.error(errorMsg);
-
-            // 清理资源
             gl.deleteTexture(texture);
-            gl.deleteTexture(prevTexture);
             gl.deleteFramebuffer(framebuffer);
-            gl.deleteRenderbuffer(depthBuffer);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            console.error("帧缓冲创建失败:", status);
+            return null;
+        }
+        return { texture, framebuffer };
+    }
 
-            if (this.errorCallback) {
-                this.errorCallback(errorMsg);
-            }
+    destroyTarget(target) {
+        if (!target) return;
+        const gl = this.gl;
+        if (target.texture) gl.deleteTexture(target.texture);
+        if (target.framebuffer) gl.deleteFramebuffer(target.framebuffer);
+    }
 
+    createRenderBuffer(name, width, height) {
+        width = Math.max(1, Math.floor(width));
+        height = Math.max(1, Math.floor(height));
+        if (this.renderBuffers.has(name)) {
+            return this.resizeRenderBuffer(name, width, height);
+        }
+        const targets = [this.allocTarget(width, height), this.allocTarget(width, height)];
+        if (!targets[0] || !targets[1]) {
+            this.destroyTarget(targets[0]);
+            this.destroyTarget(targets[1]);
+            if (this.errorCallback) this.errorCallback("帧缓冲创建失败");
             return false;
         }
-
-        // 存储渲染缓存
         this.renderBuffers.set(name, {
-            texture: texture,
-            prevTexture: prevTexture,
-            framebuffer: framebuffer,
-            depthBuffer: depthBuffer,
-            width: width,
-            height: height,
-            dependencies: dependencies,
+            targets,
+            readIndex: 0,
+            writeIndex: 1,
+            width,
+            height,
             program: null,
             programInfo: null,
         });
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-
-        console.log("创建渲染缓存:", name);
         return true;
     }
 
-    // 删除渲染缓存
+    resizeRenderBuffer(name, width, height) {
+        const buffer = this.renderBuffers.get(name);
+        if (!buffer) return false;
+        width = Math.max(1, Math.floor(width));
+        height = Math.max(1, Math.floor(height));
+        if (buffer.width === width && buffer.height === height && buffer.targets[0] && buffer.targets[1]) {
+            return true;
+        }
+        const targets = [this.allocTarget(width, height), this.allocTarget(width, height)];
+        if (!targets[0] || !targets[1]) {
+            this.destroyTarget(targets[0]);
+            this.destroyTarget(targets[1]);
+            return false;
+        }
+        buffer.targets.forEach((target) => this.destroyTarget(target));
+        buffer.targets = targets;
+        buffer.width = width;
+        buffer.height = height;
+        buffer.readIndex = 0;
+        buffer.writeIndex = 1;
+        return true;
+    }
+
     deleteRenderBuffer(name) {
+        const buffer = this.renderBuffers.get(name);
+        if (!buffer) return;
+        buffer.targets.forEach((target) => this.destroyTarget(target));
+        if (buffer.program) this.gl.deleteProgram(buffer.program);
+        this.renderBuffers.delete(name);
+        this.passConfigs.delete(name);
+    }
+
+    clearOutputs() {
         const gl = this.gl;
-        const buffer = this.renderBuffers.get(name);
-
-        if (buffer) {
-            if (buffer.texture) gl.deleteTexture(buffer.texture);
-            if (buffer.prevTexture) gl.deleteTexture(buffer.prevTexture);
-            if (buffer.framebuffer) gl.deleteFramebuffer(buffer.framebuffer);
-            if (buffer.depthBuffer) gl.deleteRenderbuffer(buffer.depthBuffer);
-            if (buffer.program) gl.deleteProgram(buffer.program);
-
-            this.renderBuffers.delete(name);
-            console.log("删除渲染缓存:", name);
+        if (!gl) return;
+        for (const buffer of this.renderBuffers.values()) {
+            buffer.targets.forEach((target) => {
+                gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+                gl.viewport(0, 0, buffer.width, buffer.height);
+                gl.clearColor(0, 0, 0, 1);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+            });
+            buffer.readIndex = 0;
+            buffer.writeIndex = 1;
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        if (this.screenPrev) {
+            gl.bindTexture(gl.TEXTURE_2D, this.screenPrev);
+            gl.texImage2D(
+                gl.TEXTURE_2D,
+                0,
+                gl.RGBA,
+                this.screenPrevWidth,
+                this.screenPrevHeight,
+                0,
+                gl.RGBA,
+                gl.UNSIGNED_BYTE,
+                null
+            );
+            this.setTextureComplete(this.screenPrev);
         }
     }
 
-    // 更新渲染缓存依赖
-    updateBufferDependencies(name, dependencies) {
-        const buffer = this.renderBuffers.get(name);
-        if (buffer) {
-            buffer.dependencies = dependencies;
-        }
+    setPassConfig(id, channels, resolution) {
+        this.passConfigs.set(id, {
+            channels: channels || [],
+            resolution: resolution || null,
+        });
     }
 
-    // 设置错误回调
+    ensureImage(url) {
+        if (!url) return Promise.resolve(null);
+        if (this.imageTextures.has(url)) return Promise.resolve(this.imageTextures.get(url));
+        if (this.imageLoads.has(url)) return this.imageLoads.get(url);
+
+        const pending = new Promise((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => {
+                const gl = this.gl;
+                const texture = gl.createTexture();
+                gl.bindTexture(gl.TEXTURE_2D, texture);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+                this.setTextureComplete(texture);
+                const record = { texture, width: image.naturalWidth || image.width, height: image.naturalHeight || image.height };
+                this.imageTextures.set(url, record);
+                resolve(record);
+            };
+            image.onerror = () => {
+                this.imageLoads.delete(url);
+                reject(new Error("图片加载失败"));
+            };
+            image.src = url;
+        });
+        this.imageLoads.set(url, pending);
+        return pending;
+    }
+
     setErrorCallback(callback) {
         this.errorCallback = callback;
     }
 
-    // 设置渲染回调
     setRenderCallback(callback) {
         this.renderCallback = callback;
     }
 
-    // 清理资源
     dispose() {
-        const gl = this.gl;
-
-        // 停止渲染
         this.stop();
-
-        // 删除程序
-        if (this.program) {
-            gl.deleteProgram(this.program);
+        const gl = this.gl;
+        if (!gl) return;
+        if (this.program) gl.deleteProgram(this.program);
+        for (const buffer of this.buffers.values()) gl.deleteBuffer(buffer);
+        for (const name of Array.from(this.renderBuffers.keys())) this.deleteRenderBuffer(name);
+        if (this.blackTexture) gl.deleteTexture(this.blackTexture);
+        if (this.keyboardTexture) gl.deleteTexture(this.keyboardTexture);
+        if (this.screenPrev) gl.deleteTexture(this.screenPrev);
+        for (const image of this.imageTextures.values()) gl.deleteTexture(image.texture);
+        if (this.isWebGL2) {
+            for (const sampler of this.samplers.values()) gl.deleteSampler(sampler);
         }
-
-        // 删除缓冲
-        for (const buffer of this.buffers.values()) {
-            gl.deleteBuffer(buffer);
-        }
-
-        // 删除渲染缓存
-        for (const name of this.renderBuffers.keys()) {
-            this.deleteRenderBuffer(name);
-        }
-
         this.buffers.clear();
         this.renderBuffers.clear();
     }

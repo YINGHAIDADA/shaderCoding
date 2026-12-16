@@ -58,29 +58,14 @@ export class NodeView {
         
         // 节点标题
         const title = document.createElement('div');
+        title.className = 'node-title';
         title.style.fontWeight = 'bold';
         title.style.marginBottom = '8px';
         title.style.color = 'var(--retro-text)';
         title.style.textTransform = 'uppercase';
         title.textContent = name;
         nodeElement.appendChild(title);
-        
-        // 依赖列表
-        if (dependencies.length > 0) {
-            const depList = document.createElement('div');
-            depList.style.fontSize = '8px';
-            depList.style.color = 'var(--retro-text-dim)';
-            depList.innerHTML = '<div style="margin-bottom: 4px;">DEPS:</div>';
-            
-            dependencies.forEach(dep => {
-                const depItem = document.createElement('div');
-                depItem.style.marginLeft = '8px';
-                depItem.textContent = '> ' + dep;
-                depList.appendChild(depItem);
-            });
-            
-            nodeElement.appendChild(depList);
-        }
+        this.renderDependencyList(nodeElement, dependencies);
         
         // 输入端口
         const inputPort = document.createElement('div');
@@ -331,37 +316,43 @@ export class NodeView {
         node.name = name;
         node.dependencies = dependencies;
         
-        // 更新显示
-        const title = node.element.querySelector('.text-sm.font-bold');
+        const title = node.element.querySelector('.node-title');
         if (title) {
             title.textContent = name;
         }
-        
-        // 更新依赖列表
-        const depList = node.element.querySelector('.text-xs.text-gray-600');
-        if (depList) {
-            node.element.removeChild(depList);
-        }
-        
-        if (dependencies.length > 0) {
-            const newDepList = document.createElement('div');
-            newDepList.className = 'text-xs text-gray-600';
-            newDepList.innerHTML = '<div class="font-semibold mb-1">依赖:</div>';
-            
-            dependencies.forEach(dep => {
-                const depItem = document.createElement('div');
-                depItem.className = 'ml-2';
-                depItem.textContent = '• ' + dep;
-                newDepList.appendChild(depItem);
-            });
-            
-            node.element.appendChild(newDepList);
-        }
+        this.renderDependencyList(node.element, dependencies);
         
         // 重绘连接线
         this.drawConnections();
     }
     
+    renderDependencyList(nodeElement, dependencies) {
+        const existing = nodeElement.querySelector('.node-deps');
+        if (existing) {
+            existing.remove();
+        }
+        if (!dependencies || dependencies.length === 0) {
+            return;
+        }
+        const depList = document.createElement('div');
+        depList.className = 'node-deps';
+        depList.style.fontSize = '8px';
+        depList.style.color = 'var(--retro-text-dim)';
+        depList.innerHTML = '<div style="margin-bottom: 4px;">INPUT:</div>';
+        dependencies.forEach(dep => {
+            const depItem = document.createElement('div');
+            depItem.style.marginLeft = '8px';
+            depItem.textContent = '> ' + dep;
+            depList.appendChild(depItem);
+        });
+        const title = nodeElement.querySelector('.node-title');
+        if (title && title.nextSibling) {
+            nodeElement.insertBefore(depList, title.nextSibling);
+        } else {
+            nodeElement.appendChild(depList);
+        }
+    }
+
     // 删除节点
     deleteNode(id) {
         if (!this.nodes.has(id)) {

@@ -56,6 +56,9 @@
         body {
             font-family: var(--pixel-font);
             overflow: hidden;
+            height: 100vh;
+            display: grid;
+            grid-template-rows: auto minmax(0, 1fr) auto;
             background: var(--retro-bg);
             color: var(--retro-text);
             image-rendering: pixelated;
@@ -296,10 +299,21 @@
         
         /* ===== 顶部工具栏 ===== */
         #toolbar {
+            display: flex;
+            flex-wrap: nowrap;
+            align-items: center;
+            gap: 8px;
+            overflow-x: auto;
             background: var(--retro-panel);
             border-bottom: 4px solid var(--retro-border-dark);
-            padding: 12px;
+            padding: 8px 12px;
             box-shadow: 0 4px 8px rgba(0,0,0,0.4);
+        }
+
+        #toolbar .retro-btn,
+        #dock .retro-btn,
+        #tabBar .retro-btn {
+            flex: 0 0 auto;
         }
         
         /* ===== 分隔符 ===== */
@@ -563,15 +577,14 @@
         
         /* ===== 编译状态 ===== */
         #compileStatus {
-            position: fixed;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            z-index: 9999;
+            position: static;
+            transform: none;
+            z-index: 2;
             font-family: var(--pixel-font);
-            font-size: 9px;
-            pointer-events: none; /* 不阻挡鼠标事件 */
-            transition: opacity 0.3s ease;
+            font-size: 8px;
+            pointer-events: none;
+            margin-left: auto;
+            flex: 0 0 auto;
         }
         
         #compileStatus > div {
@@ -612,6 +625,7 @@
         
         /* ===== 节点视图 ===== */
         .node {
+            position: absolute;
             font-family: var(--pixel-font);
             font-size: 9px;
             background: var(--retro-panel);
@@ -665,16 +679,6 @@
         
         /* ===== 响应式 ===== */
         @media (max-width: 768px) {
-            .main-container {
-                flex-direction: column !important;
-            }
-            
-            .resizer {
-                cursor: row-resize;
-                height: 4px !important;
-                width: 100% !important;
-            }
-            
             .retro-btn {
                 font-size: 8px;
                 padding: 8px 12px;
@@ -684,6 +688,197 @@
                 font-size: 8px;
             }
         }
+
+        /* ===== 工作台网格 ===== */
+        #workspace {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr);
+            min-height: 0;
+            min-width: 0;
+        }
+
+        #canvasContainer {
+            container-type: size;
+            display: grid;
+            place-items: center;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+            position: relative;
+        }
+
+        #canvasStage {
+            --aspect: 1.7777778;
+            width: min(100%, calc(100cqh * var(--aspect)));
+            aspect-ratio: var(--aspect);
+            max-height: 100%;
+            max-width: 100%;
+            position: relative;
+        }
+
+        #canvasStage canvas {
+            width: 100%;
+            height: 100%;
+            max-width: 100%;
+            max-height: 100%;
+        }
+
+        #resizer {
+            min-height: 0;
+            min-width: 0;
+        }
+
+        #editorContainer {
+            min-width: 0;
+            min-height: 0;
+            display: grid;
+            grid-template-rows: auto minmax(0, 1fr) auto auto;
+            overflow: hidden;
+        }
+
+        #tabBar {
+            display: flex;
+            align-items: stretch;
+            min-width: 0;
+            background: var(--retro-bg);
+            border-bottom: 3px solid var(--retro-border-dark);
+        }
+
+        #tabsContainer {
+            display: flex;
+            align-items: center;
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow-x: auto;
+            padding: 4px 4px 0 4px;
+        }
+
+        #newBufferForm {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px;
+            flex: 0 0 auto;
+        }
+
+        #editorStack {
+            position: relative;
+            min-height: 0;
+            min-width: 0;
+            overflow: hidden;
+        }
+
+        #editorWrapper,
+        #nodeViewContainer {
+            position: absolute;
+            inset: 0;
+            min-height: 0;
+            min-width: 0;
+        }
+
+        #nodeViewContainer {
+            overflow: auto;
+        }
+
+        .retro-input {
+            font-family: var(--pixel-font);
+            font-size: 8px;
+            padding: 8px;
+            background: var(--retro-bg);
+            color: var(--retro-text);
+            border: 3px solid;
+            border-color: var(--retro-border-dark) var(--retro-border-light) var(--retro-border-light) var(--retro-border-dark);
+            min-width: 0;
+        }
+
+        .retro-input:focus {
+            outline: 2px solid var(--retro-blue);
+            outline-offset: 1px;
+        }
+
+        #channelPanel,
+        #errorDock {
+            min-height: 0;
+            overflow: auto;
+            background: var(--retro-bg);
+            border-top: 3px solid var(--retro-border-dark);
+            padding: 6px;
+        }
+
+        #channelPanel {
+            max-height: 168px;
+        }
+
+        #errorDock {
+            max-height: 96px;
+            font-family: var(--mono-font);
+            font-size: 16px;
+            color: #fff;
+            background: rgba(80, 28, 36, 0.96);
+        }
+
+        .error-jump {
+            display: block;
+            width: 100%;
+            text-align: left;
+            background: transparent;
+            color: inherit;
+            border: none;
+            font: inherit;
+            cursor: pointer;
+            padding: 2px 4px;
+        }
+
+        .error-jump:hover {
+            background: rgba(255, 255, 255, 0.12);
+        }
+
+        .channel-head,
+        .channel-row,
+        #dock {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .channel-head,
+        .channel-row {
+            margin-bottom: 4px;
+        }
+
+        .channel-row .retro-select,
+        .channel-head .retro-select,
+        .channel-row .retro-input,
+        .channel-head .retro-input {
+            font-size: 8px;
+            padding: 4px 6px;
+            max-width: 140px;
+        }
+
+        #dock {
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            padding: 8px 12px;
+            background: var(--retro-panel);
+            border-top: 4px solid var(--retro-border-dark);
+        }
+
+        #timeSlider {
+            width: 180px;
+            accent-color: var(--retro-green);
+        }
+
+        #exportName {
+            width: 160px;
+        }
+
+        .dock-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex: 0 0 auto;
+        }
         
         /* ===== 隐藏类 ===== */
         .hidden {
@@ -692,146 +887,149 @@
     </style>
 </head>
 <body>
-    <!-- 顶部工具栏 -->
-    <div id="toolbar" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
-        <!-- 左侧控制按钮 -->
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <button id="playBtn" class="retro-btn retro-btn-green">
-                <span class="retro-btn-icon">▶</span>
-                <span>PLAY</span>
-            </button>
-            <button id="pauseBtn" class="retro-btn retro-btn-yellow">
-                <span class="retro-btn-icon">‖</span>
-                <span>PAUSE</span>
-            </button>
-            <button id="stopBtn" class="retro-btn retro-btn-red">
-                <span class="retro-btn-icon">■</span>
-                <span>STOP</span>
-            </button>
-            
-            <div class="retro-divider"></div>
-            
-            <label style="display: flex; align-items: center; gap: 8px;">
-                <span class="retro-label">RATIO:</span>
-                <select id="aspectRatioSelect" class="retro-select">
-                    <option value="16:9">16:9</option>
-                    <option value="1:1">1:1</option>
-                    <option value="4:3">4:3</option>
-                    <option value="21:9">21:9</option>
-                    <option value="9:16">9:16</option>
-                    <option value="3:2">3:2</option>
-                    <option value="2:1">2:1</option>
-                </select>
-            </label>
-            
-            <div class="retro-divider"></div>
-            
-            <button id="compileBtn" class="retro-btn retro-btn-blue">
-                <span class="retro-btn-icon">⚙</span>
-                <span>COMPILE</span>
-            </button>
-            
-            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                <input type="checkbox" id="autoCompile" class="retro-checkbox" checked>
-                <span class="retro-label">AUTO</span>
-            </label>
-        </div>
-        
-        <!-- 右侧功能按钮 -->
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <button id="newBufferBtn" class="retro-btn retro-btn-purple">
-                <span class="retro-btn-icon">+</span>
-                <span>NEW BUF</span>
-            </button>
-            
-            <button id="toggleViewBtn" class="retro-btn retro-btn-orange">
-                <span class="retro-btn-icon">↻</span>
-                <span>NODE</span>
-            </button>
-            
-            <div class="retro-divider"></div>
-            
-            <button id="toggleCRTBtn" class="retro-btn retro-btn-blue">
-                <span class="retro-btn-icon">📺</span>
-                <span>CRT ON</span>
-            </button>
-            
-            <button id="toggleEditorBtn" class="retro-btn retro-btn-orange">
-                <span class="retro-btn-icon">◧</span>
-                <span>EDITOR</span>
-            </button>
-            
-            <div class="retro-divider"></div>
-            
-            <button id="saveBtn" class="retro-btn retro-btn-gray">
-                <span class="retro-btn-icon">💾</span>
-                <span>SAVE</span>
-            </button>
-            
-            <button id="exportBtn" class="retro-btn retro-btn-gray">
-                <span class="retro-btn-icon">↗</span>
-                <span>EXPORT</span>
-            </button>
-            
-            <button id="importBtn" class="retro-btn retro-btn-gray">
-                <span class="retro-btn-icon">↙</span>
-                <span>IMPORT</span>
-            </button>
-            <input type="file" id="importFile" accept=".json" class="hidden">
+    <div id="toolbar">
+        <button id="playBtn" class="retro-btn retro-btn-green" type="button">
+            <span class="retro-btn-icon">▶</span>
+            <span>PLAY</span>
+        </button>
+        <button id="pauseBtn" class="retro-btn retro-btn-yellow" type="button">
+            <span class="retro-btn-icon">‖</span>
+            <span>PAUSE</span>
+        </button>
+        <button id="stopBtn" class="retro-btn retro-btn-red" type="button">
+            <span class="retro-btn-icon">■</span>
+            <span>STOP</span>
+        </button>
+        <button id="resetBtn" class="retro-btn retro-btn-gray" type="button">
+            <span class="retro-btn-icon">↺</span>
+            <span>RESET</span>
+        </button>
+
+        <div class="retro-divider"></div>
+
+        <label style="display: flex; align-items: center; gap: 8px;">
+            <span class="retro-label">RATIO</span>
+            <select id="aspectRatioSelect" class="retro-select">
+                <option value="16:9">16:9</option>
+                <option value="1:1">1:1</option>
+                <option value="4:3">4:3</option>
+                <option value="21:9">21:9</option>
+                <option value="9:16">9:16</option>
+                <option value="3:2">3:2</option>
+                <option value="2:1">2:1</option>
+            </select>
+        </label>
+
+        <button id="compileBtn" class="retro-btn retro-btn-blue" type="button">
+            <span class="retro-btn-icon">⚙</span>
+            <span>COMPILE</span>
+        </button>
+        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input type="checkbox" id="autoCompile" class="retro-checkbox" checked>
+            <span class="retro-label">AUTO</span>
+        </label>
+
+        <div class="retro-divider"></div>
+
+        <button id="toggleViewBtn" class="retro-btn retro-btn-orange" type="button">
+            <span class="retro-btn-icon">↻</span>
+            <span>NODE</span>
+        </button>
+        <button id="toggleCRTBtn" class="retro-btn retro-btn-blue" type="button">
+            <span class="retro-btn-icon">📺</span>
+            <span>CRT ON</span>
+        </button>
+        <button id="toggleEditorBtn" class="retro-btn retro-btn-orange" type="button">
+            <span class="retro-btn-icon">◧</span>
+            <span>EDITOR</span>
+        </button>
+
+        <div id="compileStatus" class="hidden">
+            <div>READY</div>
         </div>
     </div>
-    
-    <!-- 主容器 -->
-    <div class="main-container" style="display: flex; height: calc(100vh - 80px);">
-        <!-- 左侧渲染画布区域 -->
-        <div id="canvasContainer" class="retro-panel-inset" style="flex: 50 1 0%; position: relative;">
-            <canvas id="glCanvas"></canvas>
-            
-            <!-- 信息叠加层 -->
+
+    <div id="workspace">
+        <div id="canvasContainer" class="retro-panel-inset">
+            <div id="canvasStage">
+                <canvas id="glCanvas"></canvas>
+            </div>
             <div id="infoOverlay" class="info-overlay">
                 <div>FPS: <span id="fpsDisplay">0</span></div>
                 <div>TIME: <span id="timeDisplay">0.00</span>s</div>
                 <div>FRAME: <span id="frameDisplay">0</span></div>
                 <div>RES: <span id="resolutionDisplay">0x0</span></div>
             </div>
-            
-            <!-- 错误叠加层 -->
-            <div id="errorOverlay" class="error-overlay hidden"></div>
         </div>
-        
-        <!-- 分隔条 -->
-        <div id="resizer" class="resizer" style="flex: 0 0 8px;"></div>
-        
-        <!-- 右侧编辑器区域 -->
-        <div id="editorContainer" class="retro-panel" style="flex: 50 1 0%; display: flex; flex-direction: column;">
-            <!-- 标签页容器 -->
-            <div id="tabsContainer" style="display: flex; align-items: center; background: var(--retro-bg); overflow-x: auto; border-bottom: 3px solid var(--retro-border-dark); padding: 4px 4px 0 4px;">
-                <!-- 标签页将动态添加 -->
+
+        <div id="resizer" class="resizer"></div>
+
+        <div id="editorContainer" class="retro-panel">
+            <div id="tabBar">
+                <div id="tabsContainer"></div>
+                <form id="newBufferForm">
+                    <input id="newBufferName" class="retro-input" type="text" maxlength="24" placeholder="NAME" autocomplete="off">
+                    <button id="newBufferBtn" class="retro-btn retro-btn-purple" type="submit">
+                        <span>+</span>
+                    </button>
+                </form>
             </div>
-            
-            <!-- 编辑器容器 -->
-            <div id="editorWrapper" style="flex: 1 1 0%; min-height: 0; max-height: 100%; overflow: hidden;">
-                <!-- CodeMirror编辑器将在这里初始化 -->
-            </div>
-            
-            <!-- 节点视图容器（默认隐藏） -->
-            <div id="nodeViewContainer" class="hidden retro-panel-inset" style="flex: 1; overflow: auto; position: relative;">
-                <svg id="nodeViewSvg" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1;">
-                    <!-- 连接线将在这里绘制 -->
-                </svg>
-                <div id="nodesWrapper" style="position: relative; padding: 32px; z-index: 2;">
-                    <!-- 节点将动态添加 -->
+
+            <div id="editorStack">
+                <div id="editorWrapper"></div>
+                <div id="nodeViewContainer" class="hidden retro-panel-inset">
+                    <svg id="nodeViewSvg" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1;"></svg>
+                    <div id="nodesWrapper" style="position: relative; min-height: 100%; padding: 32px; z-index: 2;"></div>
                 </div>
             </div>
+
+            <div id="channelPanel">
+                <div class="channel-head">
+                    <span class="retro-label">INPUTS</span>
+                    <span id="channelPassName" class="retro-label">MAIN</span>
+                    <span id="bufferResControls">
+                        <span class="retro-label">RES</span>
+                        <select id="bufferResMode" class="retro-select">
+                            <option value="follow">FOLLOW</option>
+                            <option value="custom">CUSTOM</option>
+                        </select>
+                        <input id="bufferResW" class="retro-input" type="number" min="1" max="2048" value="512" style="width: 64px;">
+                        <input id="bufferResH" class="retro-input" type="number" min="1" max="2048" value="512" style="width: 64px;">
+                    </span>
+                </div>
+                <div id="channelRows"></div>
+            </div>
+            <div id="errorDock" class="hidden"></div>
         </div>
     </div>
-    
-    <!-- 编译状态提示 (悬浮固定位置) -->
-    <div id="compileStatus" class="hidden">
-        <div></div>
+
+    <div id="dock">
+        <div class="dock-group">
+            <span class="retro-label">TIME</span>
+            <input id="timeSlider" type="range" min="0" max="60" step="0.01" value="0">
+            <span id="timeReadout" class="retro-label">0.00</span>
+            <button id="resetTimeBtn" class="retro-btn retro-btn-gray" type="button">RST</button>
+        </div>
+        <div class="retro-divider"></div>
+        <div class="dock-group">
+            <span class="retro-label">SCALE</span>
+            <select id="renderScaleSelect" class="retro-select">
+                <option value="0.5">0.5x</option>
+                <option value="1" selected>1x</option>
+                <option value="2">2x</option>
+            </select>
+        </div>
+        <div class="retro-divider"></div>
+        <div class="dock-group">
+            <input id="exportName" class="retro-input" type="text" value="shader-project" autocomplete="off">
+            <button id="saveBtn" class="retro-btn retro-btn-gray" type="button">SAVE</button>
+            <button id="exportBtn" class="retro-btn retro-btn-gray" type="button">EXPORT</button>
+            <button id="importBtn" class="retro-btn retro-btn-gray" type="button">IMPORT</button>
+            <input type="file" id="importFile" accept=".json" class="hidden">
+            <input type="file" id="channelFile" accept="image/*" class="hidden">
+        </div>
     </div>
-    
-    <!-- 加载JavaScript模块 -->
-    <script type="module" src="./main.js"></script>
+
+    <script type="module" src="./main.js?v=20261217b"></script>
 </body>
 </html>

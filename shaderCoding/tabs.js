@@ -122,13 +122,6 @@ export class TabManager {
         tab.element = tabElement;
         this.tabs.set(id, tab);
         this.container.appendChild(tabElement);
-        
-        // 如果是第一个标签页，自动激活
-        if (this.tabs.size === 1) {
-            this.switchTab(id);
-        }
-        
-        console.log('创建标签页:', id, name);
     }
     
     // 切换标签页
@@ -161,10 +154,6 @@ export class TabManager {
     
     // 关闭标签页
     closeTab(id) {
-        if (id === 'common') {
-            alert('common 标签页不可关闭');
-            return;
-        }
         if (!this.tabs.has(id)) {
             return;
         }
@@ -172,16 +161,19 @@ export class TabManager {
         const tab = this.tabs.get(id);
         
         // 如果有未保存的修改，提示用户
-        if (tab.modified) {
+        if (id !== 'common' && tab.modified) {
             const confirmed = confirm(`标签页 "${tab.name}" 有未保存的修改，确定要关闭吗？`);
             if (!confirmed) {
                 return;
             }
         }
         
-        // 调用关闭回调
+        // 调用关闭回调，返回 false 时中止关闭
         if (this.tabCloseCallback) {
-            this.tabCloseCallback(id, tab);
+            const allowed = this.tabCloseCallback(id, tab);
+            if (allowed === false) {
+                return;
+            }
         }
         
         // 移除元素
