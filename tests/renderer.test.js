@@ -45,6 +45,34 @@ test('Himalayas consumes clouds, not the noise lookup; history cannot reorder pa
     assert.equal(renderer.topologicalSort().at(-1), 'bufferd');
 });
 
+test('mounton caches terrain, shades at half size and resolves history at output size', async () => {
+    const renderer = rendererForTests();
+    renderer.program = {};
+    renderer.uniforms = { iChannel0: true };
+    renderer.canvas = { width: 1920, height: 1080 };
+    const path = new URL('../shaderCoding/demo/mounton.json', import.meta.url);
+    const { buffers } = JSON.parse(await readFile(path, 'utf8'));
+    for (const pass of buffers) {
+        if (pass.isCommon) continue;
+        renderer.setPassConfig(pass.id, pass.channels, pass.resolution);
+        if (pass.id === 'main') continue;
+        renderer.createRenderBuffer(pass.id, ...renderer.resolveSize(pass.resolution), pass.format);
+    }
+    const plan = renderer.getPlan();
+    assert.deepEqual(plan.order, ['bufferb', 'buffera', 'bufferc']);
+    assert.deepEqual(renderer.dependenciesOf('main'), ['bufferc']);
+    assert.deepEqual(plan.history, new Set(['bufferc']));
+    assert.deepEqual(renderer.channelsFor('bufferb'), []);
+    const size = id => renderer.resolveSize(renderer.passConfigs.get(id).resolution);
+    assert.deepEqual(size('buffera'), [960, 540]);
+    assert.deepEqual(size('bufferc'), [1920, 1080]);
+    const terrainSize = size('bufferb');
+    renderer.canvas = { width: 1280, height: 720 };
+    assert.deepEqual(size('bufferb'), terrainSize);
+    assert.deepEqual(size('buffera'), [640, 360]);
+    assert.deepEqual(size('bufferc'), [1280, 720]);
+});
+
 test('current and previous channels retain distinct textures after the producer swaps', () => {
     const renderer = rendererForTests();
     renderer.createRenderBuffer('a', 2, 2);
