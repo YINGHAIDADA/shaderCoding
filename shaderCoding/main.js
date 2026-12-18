@@ -1,6 +1,7 @@
 // 主应用程序
-import { WebGLRenderer } from './renderer.js?v=20261219b';
-import { ShaderLibrary } from './library.js?v=20261219b';
+import { WebGLRenderer } from './renderer.js?v=20261219c';
+import { ShaderLibrary } from './library.js?v=20261219c';
+import { ProfilerPanel } from './profiler-panel.js';
 import { CodeEditor } from './editor.js?v=20261217c';
 import { TabManager } from './tabs.js?v=20261217c';
 import { NodeView } from './nodeview.js?v=20261219b';
@@ -90,6 +91,7 @@ function normalizeChannels(channels) {
 }
 
 function normalizeResolution(resolution) {
+    if ([.25, .5, .75].includes(resolution?.scale)) return { scale: resolution.scale };
     if (!resolution || !resolution.width || !resolution.height) return null;
     const width = Math.max(1, Math.min(2048, Math.floor(Number(resolution.width))));
     const height = Math.max(1, Math.min(2048, Math.floor(Number(resolution.height))));
@@ -154,6 +156,8 @@ class ShaderApp {
         this.importFile = document.getElementById('importFile');
         this.aspectRatioSelect = document.getElementById('aspectRatioSelect');
         this.renderScaleSelect = document.getElementById('renderScaleSelect');
+        this.customScale = document.getElementById('customScale');
+        this.autoScale = document.getElementById('autoScale');
 
         this.renderer = null;
         this.editor = null;
@@ -212,6 +216,7 @@ class ShaderApp {
         this.loadLayoutPreference();
         this.applySplit();
         this.library = new ShaderLibrary(this);
+        this.profilerPanel = new ProfilerPanel(this);
         this.restoreDraftBtn = document.getElementById('restoreDraftBtn');
         this.restoreDraftBtn.onclick = () => this.restoreDraft();
         try {
@@ -283,10 +288,13 @@ class ShaderApp {
             requestAnimationFrame(() => this.renderer.resizeCanvas());
             this.saveLayoutPreference();
         });
-        this.renderScaleSelect.addEventListener('change', () => {
-            this.renderer.setRenderScale(parseFloat(this.renderScaleSelect.value));
+        const changeScale = () => {
+            const custom = this.renderScaleSelect.value === 'custom';
+            this.applyScale(custom ? this.customScale.value : this.renderScaleSelect.value, custom);
             this.saveLayoutPreference();
-        });
+        };
+        this.renderScaleSelect.addEventListener('change', changeScale);
+        this.customScale.addEventListener('change', changeScale);
 
         this.timeSlider.addEventListener('pointerdown', () => {
             this.timeScrubbing = true;
@@ -687,6 +695,7 @@ class ShaderApp {
         }
         const buffer = this.buffers.get(id);
         if (!buffer) return true;
+        this.renderer.compiler?.cancel(id);
         this.buffers.delete(id);
         this.nodeView.deleteNode(id);
         if (id !== 'main') this.renderer.deleteRenderBuffer(id);
@@ -694,6 +703,7 @@ class ShaderApp {
             this.renderer.gl.deleteProgram(this.renderer.program);
             this.renderer.program = null;
             this.renderer.passConfigs.delete('main');
+            this.renderer.invalidate();
         }
         if (this.buffers.size === 0) {
             this.editor.clear();
@@ -708,38 +718,49 @@ class ShaderApp {
         if (!activeTab) return;
         const buffer = this.buffers.get(activeTab.id);
         if (!buffer) return;
+        if (buffer.isCommon) this.renderer.compiler?.cancelAll();
+        else this.renderer.compiler?.cancel(buffer.id);
         buffer.code = content;
         this.tabManager.updateTabContent(activeTab.id, content);
         this.tabManager.setTabModified(activeTab.id, true);
         if (this.autoCompileEnabled) {
             clearTimeout(this.compileTimeout);
-            this.compileTimeout = setTimeout(() => this.compileShader(activeTab.id), 500);
+            this.compileTimeout = setTimeout(() => this.compileInteractive(buffer), 500);
         }
     }
 
     compileCurrentShader() {
+        clearTimeout(this.compileTimeout);
         const activeTab = this.tabManager.getActiveTab();
-        if (activeTab) this.compileShader(activeTab.id);
+        if (activeTab) this.compileInteractive(this.buffers.get(activeTab.id));
+    }
+
+    async compileInteractive(buffer) {
+        if (!buffer || this.buffers.get(buffer.id) !== buffer) return;
+        const passes = buffer.isCommon ? [...this.buffers.values()].filter(pass => !pass.isCommon) : [buffer];
+        this.showCompileStatus('COMPILING', 'success');
+        const results = await Promise.all(passes.map(async pass => {
+            const built = this.buildShaderSource(pass);
+            const result = await this.renderer.setShader(built.source, pass.id, true);
+            return { pass, result, built };
+        }));
+        if (results.some(({ result, pass }) => result.cancelled || this.buffers.get(pass.id) !== pass)) return;
+        const failed = results.find(({ result }) => !result.success);
+        if (failed) return this.reportCompilation(failed.pass.id, failed.result, failed.built);
+        this.tabManager.setTabModified(buffer.id, false);
+        this.hideErrors();
+        this.showCompileStatus(buffer.isCommon ? 'COMMON OK' : 'OK', 'success');
     }
 
     compileShader(bufferId) {
         const buffer = this.buffers.get(bufferId);
-        if (!buffer) return { success: false, error: '缓存不存在' };
-
-        if (buffer.isCommon) {
-            this.tabManager.setTabModified(bufferId, false);
-            for (const other of this.buffers.values()) {
-                if (other.isCommon) continue;
-                const result = this.compileShader(other.id);
-                if (result && result.success === false && !result.skipped) return result;
-            }
-            this.hideErrors();
-            this.showCompileStatus('COMMON OK', 'success');
-            return { success: true, skipped: true };
-        }
-
+        if (!buffer || buffer.isCommon) return { success: false, error: '不是可渲染的缓存' };
         const built = this.buildShaderSource(buffer);
         const result = this.renderer.setShader(built.source, bufferId);
+        return this.reportCompilation(bufferId, result, built);
+    }
+
+    reportCompilation(bufferId, result, built) {
         if (result.success) {
             this.hideErrors();
             this.showCompileStatus('OK', 'success');
@@ -807,6 +828,15 @@ class ShaderApp {
     }
 
     updateInfo(info) {
+        if (this.renderer.adaptive.target) {
+            this.autoScale.textContent = `${Math.round(this.renderer.adaptive.scale * 100)}%`;
+        }
+        const active = this.activeBuffer();
+        if (active && !active.isCommon && active.id !== 'main' && !active.resolution?.width) {
+            const target = this.renderer.renderBuffers.get(active.id);
+            if (target && this.bufferResW.valueAsNumber !== target.width) this.bufferResW.value = target.width;
+            if (target && this.bufferResH.valueAsNumber !== target.height) this.bufferResH.value = target.height;
+        }
         this.fpsDisplay.textContent = Math.round(info.fps || 0);
         this.timeDisplay.textContent = (info.time || 0).toFixed(2);
         this.frameDisplay.textContent = info.frame || 0;
@@ -899,11 +929,12 @@ class ShaderApp {
         }
 
         if (buffer.id !== 'main') {
-            const custom = !!buffer.resolution;
+            const custom = !!buffer.resolution?.width;
             this.bufferFormat.value = buffer.format;
-            this.bufferResMode.value = custom ? 'custom' : 'follow';
-            this.bufferResW.value = custom ? buffer.resolution.width : (this.canvas.width || 512);
-            this.bufferResH.value = custom ? buffer.resolution.height : (this.canvas.height || 512);
+            this.bufferResMode.value = custom ? 'custom' : String(buffer.resolution?.scale || 'follow');
+            const [width, height] = this.renderer.resolveSize(buffer.resolution);
+            this.bufferResW.value = width;
+            this.bufferResH.value = height;
             this.bufferResW.disabled = !custom;
             this.bufferResH.disabled = !custom;
         }
@@ -996,10 +1027,10 @@ class ShaderApp {
         const buffer = this.activeBuffer();
         if (!buffer || buffer.isCommon || buffer.id === 'main') return;
         const format = this.bufferFormat.value;
-        const resolution = this.bufferResMode.value === 'follow' ? null : normalizeResolution({
-            width: this.bufferResW.value,
-            height: this.bufferResH.value
-        }) || { width: 512, height: 512 };
+        const mode = this.bufferResMode.value;
+        const resolution = mode === 'custom'
+            ? normalizeResolution({ width: this.bufferResW.value, height: this.bufferResH.value }) || { width: 512, height: 512 }
+            : normalizeResolution({ scale: Number(mode) });
         const [width, height] = this.renderer.resolveSize(resolution);
         if (this.renderer.createRenderBuffer(buffer.id, width, height, format)) {
             buffer.format = format;
@@ -1098,7 +1129,8 @@ class ShaderApp {
     }
 
     captureFrame() {
-        this.renderer.requestCapture();
+        const scale = document.getElementById('shotScale').value;
+        this.renderer.requestCapture(scale === 'view' ? null : Number(scale));
     }
 
     downloadCapture(url) {
@@ -1162,7 +1194,7 @@ class ShaderApp {
 
     projectData() {
         return {
-            version: '1.3',
+            version: '1.4',
             buffers: Array.from(this.buffers.values()),
             textures: this.textures,
             cubemaps: this.cubemaps,
@@ -1245,6 +1277,7 @@ class ShaderApp {
         try {
             const compiled = this.loadProjectBuffers(project.buffers, project.textures, project.cubemaps);
             if (!compiled || !this.renderer.program) throw new Error('主画布编译失败');
+            if (!this.renderer.getPlan()) throw new Error('主画布显存不足，请降低渲染倍率');
             this.exportName.value = title;
             this.editorVisible = true;
             this.applySplit();
@@ -1351,6 +1384,7 @@ class ShaderApp {
             const result = renderer.setShader(source, pass.id);
             if (!result.success) throw new Error(`${pass.name} 编译失败：${result.error.split('\n')[0]}`);
         }
+        if (!renderer.getPlan()) throw new Error('预览显存不足');
     }
 
     loadProjectBuffers(records, textures, cubemaps) {
@@ -1447,13 +1481,18 @@ class ShaderApp {
             this.aspectRatioSelect.value = layout.aspectRatio;
             this.renderer.setAspectRatio(layout.aspectRatio);
         }
-        if (layout.renderScale) {
-            const scale = String(layout.renderScale);
-            if (this.renderScaleSelect.querySelector(`option[value="${scale}"]`)) {
-                this.renderScaleSelect.value = scale;
-                this.renderer.setRenderScale(parseFloat(scale));
-            }
-        }
+        if (layout.renderScale) this.applyScale(layout.renderScale);
+    }
+
+    applyScale(value, custom = false) {
+        this.renderer.setRenderScale(value);
+        const scale = String(this.renderer.renderScale);
+        const preset = [...this.renderScaleSelect.options].some(option => option.value === scale);
+        this.renderScaleSelect.value = custom || !preset ? 'custom' : scale;
+        this.customScale.hidden = this.renderScaleSelect.value !== 'custom';
+        if (!this.customScale.hidden) this.customScale.value = scale;
+        this.autoScale.hidden = !this.renderer.adaptive.target;
+        this.autoScale.textContent = `${Math.round(this.renderer.adaptive.scale * 100)}%`;
     }
 
     saveLayoutPreference() {
@@ -1494,13 +1533,7 @@ class ShaderApp {
                 const data = JSON.parse(event.target.result);
                 if (!data.buffers) throw new Error('缺少 buffers');
                 this.loadProjectBuffers(data.buffers, data.textures, data.cubemaps);
-                if (data.layout && data.layout.renderScale) {
-                    const scale = String(data.layout.renderScale);
-                    if (this.renderScaleSelect.querySelector(`option[value="${scale}"]`)) {
-                        this.renderScaleSelect.value = scale;
-                        this.renderer.setRenderScale(parseFloat(scale));
-                    }
-                }
+                if (data.layout?.renderScale) this.applyScale(data.layout.renderScale);
                 this.showCompileStatus('IMPORTED', 'success');
             } catch (error) {
                 this.showCompileStatus('IMPORT FAIL', 'error');
@@ -1513,6 +1546,7 @@ class ShaderApp {
 
     dispose() {
         if (this.canvasResizeObserver) this.canvasResizeObserver.disconnect();
+        this.profilerPanel?.dispose();
         if (this.library) this.library.dispose();
         if (this.editor) this.editor.dispose();
         if (this.renderer) this.renderer.dispose();

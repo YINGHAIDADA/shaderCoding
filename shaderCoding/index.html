@@ -700,6 +700,7 @@
         #canvasContainer {
             container-type: size;
             display: grid;
+            grid-template: minmax(0, 1fr) / minmax(0, 1fr);
             place-items: center;
             min-width: 0;
             min-height: 0;
@@ -717,6 +718,8 @@
         }
 
         #canvasStage canvas {
+            position: absolute;
+            inset: 0;
             width: 100%;
             height: 100%;
             max-width: 100%;
@@ -896,6 +899,7 @@
         }
     </style>
     <link rel="stylesheet" href="./library.css">
+    <link rel="stylesheet" href="./profiler.css">
 </head>
 <body>
     <div id="toolbar">
@@ -903,6 +907,7 @@
             <span class="retro-btn-icon" aria-hidden="true">▦</span> LIBRARY
         </button>
         <button id="restoreDraftBtn" class="retro-btn retro-btn-yellow hidden" type="button">返回原草稿</button>
+        <button id="profilerBtn" class="retro-btn retro-btn-blue" type="button" aria-expanded="false" aria-controls="profiler">PROFILER</button>
         <div class="retro-divider"></div>
         <button id="playBtn" class="retro-btn retro-btn-green" type="button">
             <span class="retro-btn-icon">▶</span>
@@ -1012,6 +1017,9 @@
                         <span class="retro-label">RES</span>
                         <select id="bufferResMode" class="retro-select">
                             <option value="follow">FOLLOW</option>
+                            <option value="0.75">75%</option>
+                            <option value="0.5">50%</option>
+                            <option value="0.25">25%</option>
                             <option value="custom">CUSTOM</option>
                         </select>
                         <input id="bufferResW" class="retro-input" type="number" min="1" max="2048" value="512" style="width: 64px;">
@@ -1036,10 +1044,17 @@
         <div class="dock-group">
             <span class="retro-label">SCALE</span>
             <select id="renderScaleSelect" class="retro-select">
+                <option value="auto30">AUTO 30</option>
+                <option value="auto60">AUTO 60</option>
+                <option value="auto120">AUTO 120</option>
                 <option value="0.5">0.5x</option>
+                <option value="0.75">0.75x</option>
                 <option value="1" selected>1x</option>
                 <option value="2">2x</option>
+                <option value="custom">CUSTOM</option>
             </select>
+            <input type="number" class="retro-input" id="customScale" aria-label="自定义倍率" min="0.25" max="2" step="0.05" value="1" hidden>
+            <span id="autoScale" class="retro-label" hidden></span>
         </div>
         <div class="retro-divider"></div>
         <div class="dock-group">
@@ -1048,6 +1063,11 @@
             <button id="exportBtn" class="retro-btn retro-btn-gray" type="button">EXPORT</button>
             <button id="importBtn" class="retro-btn retro-btn-gray" type="button">IMPORT</button>
             <button id="shotBtn" class="retro-btn retro-btn-gray" type="button">SHOT</button>
+            <select id="shotScale" class="retro-select" aria-label="截图倍率" title="截图倍率（最长边 2048）">
+                <option value="view">当前</option>
+                <option value="1">1x</option>
+                <option value="2">2x</option>
+            </select>
             <button id="fullBtn" class="retro-btn retro-btn-orange" type="button">FULL</button>
             <input type="file" id="importFile" accept=".json" class="hidden">
             <input type="file" id="channelFile" accept="image/*" class="hidden">
@@ -1055,6 +1075,23 @@
         </div>
     </div>
 
+    <aside id="profiler" aria-label="GPU 性能分析" hidden>
+        <header><strong>GPU PROFILER</strong><span id="profileState"></span>
+            <button type="button" id="profilerClose" aria-label="关闭性能分析">×</button>
+        </header>
+        <div class="perf-stats">
+            <div>FPS<b id="profileFps">—</b></div>
+            <div>GPU · ms<b id="profileGpu">—</b></div>
+            <div>CPU · ms<b id="profileCpu">—</b></div>
+        </div>
+        <svg viewBox="0 0 320 55" role="img" aria-label="最近 120 帧的 FPS 趋势">
+            <path d="M0 13 H320 M0 27 H320 M0 41 H320" stroke="#514965" stroke-dasharray="3 4"/>
+            <polyline id="fpsTrace" fill="none" stroke="var(--retro-green)" stroke-width="1.7"/>
+        </svg>
+        <div id="profileSummary"></div>
+        <div id="profilePasses"></div>
+        <footer id="profileNote"></footer>
+    </aside>
     <dialog id="library" aria-labelledby="libraryTitle">
         <header>
             <h2 id="libraryTitle"><span aria-hidden="true">▦</span> SHADER LIBRARY</h2>
@@ -1090,6 +1127,6 @@
             </div>
         </article>
     </template>
-    <script type="module" src="./main.js?v=20261219b"></script>
+    <script type="module" src="./main.js?v=20261219c"></script>
 </body>
 </html>

@@ -48,6 +48,8 @@ test('Himalayas consumes clouds, not the noise lookup; history cannot reorder pa
 test('current and previous channels retain distinct textures after the producer swaps', () => {
     const renderer = rendererForTests();
     renderer.createRenderBuffer('a', 2, 2);
+    renderer.setPassConfig('a', [{type: 'buffer', id: 'a', previous: true}]);
+    renderer.getPlan();
     const buffer = renderer.renderBuffers.get('a');
     const sampled = [];
     renderer.gl = {
@@ -87,4 +89,42 @@ test('resizing retains the format and program; allocation failure leaves old tar
     renderer.allocTarget = () => null;
     assert.equal(renderer.resizeRenderBuffer('a', 16, 16), false);
     assert.equal(renderer.renderBuffers.get('a'), original);
+});
+
+test('static inputs are reused, mouse invalidation is selective and unused buffers never draw', () => {
+    const renderer = rendererForTests();
+    renderer.program = {};
+    renderer.uniforms = { iChannel0: true };
+    renderer.canvas = { width: 32, height: 16 };
+    renderer.drawMain = () => {};
+    renderer.copyScreenHistory = () => assert.fail('main history is unused');
+    const draws = [];
+    renderer.renderBuffer = id => draws.push(id);
+    for (const id of ['background', 'effect', 'unused']) {
+        renderer.createRenderBuffer(id, 32, 16);
+        renderer.renderBuffers.get(id).programInfo = { uniforms: {} };
+    }
+    renderer.renderBuffers.get('effect').programInfo.uniforms = { iChannel0: true, iMouse: true };
+    renderer.setPassConfig('effect', [{ type: 'buffer', id: 'background' }]);
+    renderer.setPassConfig('main', [{ type: 'buffer', id: 'effect' }]);
+    renderer.render();
+    const plan = renderer.plan;
+    renderer.render();
+    renderer.invalidate('mouse');
+    renderer.render();
+    assert.equal(renderer.plan, plan);
+    assert.deepEqual(draws, ['background', 'effect', 'effect']);
+    renderer.setPassConfig('main', [{ type: 'buffer', id: 'unused' }]);
+    renderer.render();
+    assert.notEqual(renderer.plan, plan);
+    assert.equal(draws.at(-1), 'unused');
+});
+
+test('relative pass sizes track the output, explicit sizes do not', () => {
+    const renderer = rendererForTests();
+    renderer.canvas = { width: 801, height: 453 };
+    assert.deepEqual(renderer.resolveSize({ scale: .5 }), [400, 226]);
+    assert.deepEqual(renderer.resolveSize({ width: 272, height: 136 }), [272, 136]);
+    assert.deepEqual(renderer.resolveSize(null), [801, 453]);
+    assert.deepEqual(renderer.resolveSize({ scale: .75 }, { width: 1920, height: 1080 }), [1440, 810]);
 });

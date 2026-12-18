@@ -1,4 +1,4 @@
-import { WebGLRenderer } from './renderer.js?v=20261219b';
+import { WebGLRenderer } from './renderer.js?v=20261219c';
 
 const FAVORITES = 'shader-library-favorites';
 const demoUrl = new URL('./demo/', import.meta.url);
@@ -23,7 +23,7 @@ class Preview {
     stop() {
         clearTimeout(this.timer);
         this.request?.abort();
-        cancelAnimationFrame(this.frame);
+        this.renderer?.stop();
         this.canvas.remove();
         this.renderer?.clearPasses();
         if (this.screen) {
@@ -60,21 +60,12 @@ class Preview {
                 screen.append(this.canvas);
                 screen.classList.add('live');
                 badge.textContent = '● LIVE';
-                const fps = item.heavy ? 12 : detail ? 30 : 20;
-                let last = -Infinity;
-                const draw = (now) => {
-                    if (this.renderer.gl.isContextLost()) {
-                        this.stop();
-                        badge.textContent = '仅封面';
-                        return;
-                    }
-                    if (now - last >= 1000 / fps) {
-                        this.renderer.render();
-                        last = now;
-                    }
-                    this.frame = requestAnimationFrame(draw);
-                };
-                draw(performance.now());
+                this.renderer.maxFPS = item.heavy ? 12 : detail ? 30 : 20;
+                this.renderer.setErrorCallback(() => {
+                    this.stop();
+                    badge.textContent = '仅封面';
+                });
+                this.renderer.start();
             } catch (error) {
                 if (error.name === 'AbortError' || this.screen !== screen) return;
                 this.stop();
@@ -132,6 +123,7 @@ export class ShaderLibrary {
 
     async open() {
         this.dialog.showModal();
+        this.app.renderer.suspend('library', true);
         this.message.textContent = '';
         if (!this.items.length) {
             this.random.disabled = true;
@@ -155,6 +147,7 @@ export class ShaderLibrary {
         this.preview.stop();
         this.observer.disconnect();
         this.dialog.close();
+        this.app.renderer.suspend('library', false);
         this.detail = null;
         this.setLoading(false);
     }

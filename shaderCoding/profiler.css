@@ -1,0 +1,65 @@
+#customScale { width: 82px; }
+#customScale[hidden], #autoScale[hidden], #profiler[hidden] { display: none; }
+#autoScale { color: var(--retro-green); }
+#profilerBtn[aria-expanded="true"] { filter: brightness(1.25); }
+
+#profiler {
+    position: fixed;
+    top: 68px;
+    left: 14px;
+    z-index: 110;
+    width: min(356px, calc(100vw - 28px));
+    max-height: calc(100dvh - 148px);
+    overflow: auto;
+    padding: 12px;
+    border: 3px solid;
+    border-color: var(--retro-border-light) var(--retro-border-dark) var(--retro-border-dark) var(--retro-border-light);
+    box-shadow: 5px 5px #100d1a99;
+    background: #292237;
+    font: 12px/1.6 ui-monospace, monospace;
+    color: var(--retro-text);
+    font-variant-numeric: tabular-nums;
+}
+#profiler header, #profilePasses > div {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2px 8px;
+}
+#profiler header strong { font: 10px var(--pixel-font); }
+#profileState { margin-left: auto; color: var(--retro-green); }
+#profilerClose {
+    cursor: pointer;
+    font: 20px/1 monospace;
+    padding: 2px 6px;
+    color: inherit;
+    background: var(--retro-panel-light);
+    border: 2px solid var(--retro-border-dark);
+}
+.perf-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: var(--retro-panel);
+    padding: 8px 12px;
+    margin-top: 10px;
+    color: #d4c8ed;
+}
+.perf-stats b { display: block; font-size: 19px; color: var(--retro-green); }
+#profiler svg { display: block; width: 100%; background: #1d1929; }
+#profileSummary { padding: 8px 0; }
+#profilePasses > div { padding: 6px 0; border-top: 1px solid var(--retro-border-light); }
+#profilePasses strong { overflow-wrap: anywhere; }
+#profilePasses span { color: var(--retro-green); }
+#profilePasses .expensive { color: #ffac72; }
+#profilePasses small, #profiler footer { width: 100%; font-size: 11px; color: #c6bddc; }
+#profiler footer { margin-top: 6px; }
+.node[data-cost]::after {
+    content: attr(data-cost);
+    position: absolute;
+    bottom: 6px;
+    right: 12px;
+    color: var(--retro-green);
+    font: 12px monospace;
+}
+.node[data-expensive]::after { color: #ffac72; }
