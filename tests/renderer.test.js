@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { WebGLRenderer } from '../shaderCoding/renderer.js';
+
+// Run the real pass scheduler without requiring a browser or a GPU.
+function rendererForTests() {
+    return Object.assign(Object.create(WebGLRenderer.prototype), {
+        gl: {},
+        isWebGL2: true,
+        isPaused: true,
+        targetFormats: new Map([['rgba8'], ['rgba16f'], ['rgba32f']]),
+        renderBuffers: new Map(),
+        passConfigs: new Map(),
+        allocTarget: () => ({ texture: {} }),
+        destroyTarget() {},
+        updateFPS() {},
+        uploadKeyboard() {}
+    });
+}
+
+test('Himalayas consumes clouds, not the noise lookup; history cannot reorder passes', async () => {
+    const renderer = rendererForTests();
+    const path = new URL('../shaderCoding/demo/Himalayas.json', import.meta.url);
+    const { buffers } = JSON.parse(await readFile(path, 'utf8'));
+    for (const pass of buffers) {
+        if (pass.isCommon) continue;
+        renderer.setPassConfig(pass.id, pass.channels);
+        if (pass.id === 'main') continue;
+        assert.equal(pass.format, 'rgba16f');
+        renderer.createRenderBuffer(pass.id, 512, 288, pass.format);
+    }
+    assert.equal(renderer.channelsFor('main')[1].id, 'bufferd');
+    assert.equal(renderer.channelsFor('main')[2].id, 'bufferc');
+    assert.deepEqual(renderer.channelsFor('bufferd').map(c => c.id), ['buffera', 'bufferd', 'bufferc', 'bufferb']);
+    for (const id of ['buffera', 'bufferb', 'bufferc']) {
+        assert.deepEqual(renderer.dependenciesOf(id), []);
+    }
+    assert.equal(renderer.topologicalSort().at(-1), 'bufferd');
+});
+
+test('current and previous channels retain distinct textures after the producer swaps', () => {
+    const renderer = rendererForTests();
+    renderer.createRenderBuffer('a', 2, 2);
+    const buffer = renderer.renderBuffers.get('a');
+    const sampled = [];
+    renderer.gl = {
+        TEXTURE_2D: 1, TEXTURE_CUBE_MAP: 2, TEXTURE0: 0,
+        activeTexture() {},
+        bindTexture(target, texture) {
+            if (target === this.TEXTURE_2D && texture) sampled.push(texture);
+        }
+    };
+    renderer.applySampler = () => {};
+    const current = { type: 'buffer', id: 'a' };
+    renderer.renderBuffer = () => {
+        [buffer.readIndex, buffer.writeIndex] = [buffer.writeIndex, buffer.readIndex];
+        renderer.bindChannelTextures([current, { ...current, previous: true }], 'main');
+    };
+    renderer.render();
+    renderer.render();
+    const [a, b] = buffer.targets.map(target => target.texture);
+    assert.equal(sampled.length, 4);
+    [b, a, a, b].forEach((expected, i) => assert.equal(sampled[i], expected));
+});
+
+test('resizing retains the format and program; allocation failure leaves old targets usable', () => {
+    const renderer = rendererForTests();
+    renderer.createRenderBuffer('a', 4, 4);
+    assert.equal(renderer.renderBuffers.get('a').format, 'rgba8');
+    const program = {};
+    renderer.renderBuffers.get('a').program = program;
+    for (const format of ['rgba16f', 'rgba32f']) {
+        assert.ok(renderer.createRenderBuffer('a', 4, 4, format));
+        assert.ok(renderer.resizeRenderBuffer('a', 8, 8));
+        const buffer = renderer.renderBuffers.get('a');
+        assert.equal(buffer.format, format);
+        assert.equal(buffer.program, program);
+    }
+    const original = renderer.renderBuffers.get('a');
+    renderer.allocTarget = () => null;
+    assert.equal(renderer.resizeRenderBuffer('a', 16, 16), false);
+    assert.equal(renderer.renderBuffers.get('a'), original);
+});

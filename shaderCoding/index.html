@@ -845,6 +845,7 @@
         .channel-head,
         .channel-row {
             margin-bottom: 4px;
+            width: max-content;
         }
 
         .channel-row .retro-select,
@@ -894,9 +895,15 @@
             display: none !important;
         }
     </style>
+    <link rel="stylesheet" href="./library.css">
 </head>
 <body>
     <div id="toolbar">
+        <button id="libraryBtn" class="retro-btn retro-btn-purple" type="button" aria-haspopup="dialog" disabled>
+            <span class="retro-btn-icon" aria-hidden="true">▦</span> LIBRARY
+        </button>
+        <button id="restoreDraftBtn" class="retro-btn retro-btn-yellow hidden" type="button">返回原草稿</button>
+        <div class="retro-divider"></div>
         <button id="playBtn" class="retro-btn retro-btn-green" type="button">
             <span class="retro-btn-icon">▶</span>
             <span>PLAY</span>
@@ -997,6 +1004,11 @@
                     <span class="retro-label">INPUTS</span>
                     <span id="channelPassName" class="retro-label">MAIN</span>
                     <span id="bufferResControls">
+                        <select id="bufferFormat" class="retro-select" aria-label="渲染缓存格式" title="缓存格式：浮点格式可保存负数和大于 1 的值">
+                            <option value="rgba8">RGBA8</option>
+                            <option value="rgba16f">RGBA16F</option>
+                            <option value="rgba32f">RGBA32F</option>
+                        </select>
                         <span class="retro-label">RES</span>
                         <select id="bufferResMode" class="retro-select">
                             <option value="follow">FOLLOW</option>
@@ -1043,6 +1055,41 @@
         </div>
     </div>
 
-    <script type="module" src="./main.js?v=20261217c"></script>
+    <dialog id="library" aria-labelledby="libraryTitle">
+        <header>
+            <h2 id="libraryTitle"><span aria-hidden="true">▦</span> SHADER LIBRARY</h2>
+            <span id="libraryCount"></span>
+            <button id="libraryClose" type="button" aria-label="关闭示例库">×</button>
+        </header>
+        <div id="libraryTools">
+            <input type="search" placeholder="搜索名称、标签或文件名" aria-label="搜索示例" autofocus>
+            <select aria-label="筛选标签"><option value="">全部标签</option></select>
+            <button type="button" id="favoritesOnly" aria-pressed="false">★ 收藏</button>
+            <button type="button" id="randomExample">随机来一个</button>
+        </div>
+        <div id="libraryDetail" hidden>
+            <button type="button" id="libraryBack">← 返回列表</button>
+            <span id="libraryCredit"></span>
+        </div>
+        <p id="libraryMessage" role="status"></p>
+        <div id="libraryGrid"></div>
+        <footer>点击封面试玩 · 原草稿仅在当前浏览器标签页内保留</footer>
+    </dialog>
+    <template id="exampleCard">
+        <article>
+            <button class="example-screen" type="button">
+                <img alt="" width="512" height="288" loading="lazy">
+                <span class="example-badge"></span>
+            </button>
+            <div class="example-info">
+                <h3></h3>
+                <button type="button" class="example-star"></button>
+                <p class="example-tags"></p>
+                <p class="example-hint"></p>
+                <button type="button" class="example-load retro-btn retro-btn-green">载入副本</button>
+            </div>
+        </article>
+    </template>
+    <script type="module" src="./main.js?v=20261219b"></script>
 </body>
 </html>

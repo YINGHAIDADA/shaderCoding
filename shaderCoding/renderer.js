@@ -2,7 +2,7 @@
 const MAX_TEXTURE_EDGE = 2048;
 
 export class WebGLRenderer {
-    constructor(canvas) {
+    constructor(canvas, { keyboard = true } = {}) {
         this.canvas = canvas;
         this.stage = canvas.parentElement;
         this.gl = null;
@@ -52,7 +52,7 @@ export class WebGLRenderer {
 
         this.initWebGL();
         this.setupMouseTracking();
-        this.setupKeyboard();
+        if (keyboard) this.setupKeyboard();
         this.setupContextLoss();
     }
 
@@ -81,6 +81,13 @@ export class WebGLRenderer {
             }
 
             const gl = this.gl;
+            const floatColor = this.isWebGL2 && gl.getExtension("EXT_color_buffer_float");
+            this.targetFormats = new Map([["rgba8", [gl.RGBA, gl.UNSIGNED_BYTE]]]);
+            if (floatColor || (this.isWebGL2 && gl.getExtension("EXT_color_buffer_half_float"))) {
+                this.targetFormats.set("rgba16f", [gl.RGBA16F, gl.HALF_FLOAT]);
+            }
+            if (floatColor) this.targetFormats.set("rgba32f", [gl.RGBA32F, gl.FLOAT]);
+            this.floatLinear = !!(floatColor && gl.getExtension("OES_texture_float_linear"));
             gl.disable(gl.DEPTH_TEST);
             gl.disable(gl.BLEND);
             this.createQuad();
@@ -235,10 +242,14 @@ void main() {
 }
 `;
             const vertexShader = this.compileShader(vertexSource, gl.VERTEX_SHADER);
-            const fragmentShader = this.compileShader(fragmentSource, gl.FRAGMENT_SHADER);
-            const program = this.linkProgram(vertexShader, fragmentShader);
-            gl.deleteShader(vertexShader);
-            gl.deleteShader(fragmentShader);
+            let fragmentShader, program;
+            try {
+                fragmentShader = this.compileShader(fragmentSource, gl.FRAGMENT_SHADER);
+                program = this.linkProgram(vertexShader, fragmentShader);
+            } finally {
+                gl.deleteShader(vertexShader);
+                if (fragmentShader) gl.deleteShader(fragmentShader);
+            }
 
             const positionLocation = gl.getAttribLocation(program, "position");
             const programInfo = {
@@ -364,6 +375,10 @@ void main() {
         this.updateFPS();
         this.uploadKeyboard();
 
+        // Freeze history before any pass swaps its ping-pong targets.
+        for (const buffer of this.renderBuffers.values()) {
+            buffer.previousIndex = buffer.readIndex;
+        }
         this.topologicalSort().forEach((name) => {
             this.renderBuffer(name);
         });
@@ -493,14 +508,7 @@ void main() {
             let height = 1;
 
             if (slot.type === "buffer" && slot.id) {
-                if (slot.id === selfName && selfName !== "main") {
-                    const buffer = this.renderBuffers.get(selfName);
-                    if (buffer) {
-                        texture = buffer.targets[buffer.readIndex].texture;
-                        width = buffer.width;
-                        height = buffer.height;
-                    }
-                } else if (slot.id === "main") {
+                if (slot.id === "main") {
                     if (this.screenPrev) {
                         texture = this.screenPrev;
                         width = this.screenPrevWidth;
@@ -508,7 +516,9 @@ void main() {
                     }
                 } else if (this.renderBuffers.has(slot.id)) {
                     const buffer = this.renderBuffers.get(slot.id);
-                    texture = buffer.targets[buffer.readIndex].texture;
+                    const history = slot.previous || slot.id === selfName;
+                    texture = buffer.targets[history ? buffer.previousIndex : buffer.readIndex].texture;
+                    if (buffer.format === "rgba32f" && !this.floatLinear) filter = "nearest";
                     width = buffer.width;
                     height = buffer.height;
                 }
@@ -585,6 +595,7 @@ void main() {
                 slot
                 && slot.type === "buffer"
                 && slot.id
+                && !slot.previous
                 && slot.id !== name
                 && slot.id !== "main"
                 && this.renderBuffers.has(slot.id)
@@ -771,7 +782,8 @@ void main() {
         const texture = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, texture);
         this.setTextureComplete(texture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        // The default framebuffer has alpha:false. WebGL2 disallows copying RGB into RGBA.
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, width, height, 0, gl.RGB, gl.UNSIGNED_BYTE, null);
         this.screenPrev = texture;
         this.screenPrevWidth = width;
         this.screenPrevHeight = height;
@@ -816,8 +828,9 @@ void main() {
                 this.mousePos.w = point.y;
             }
         };
-        this.canvas.addEventListener("mousemove", move);
-        this.canvas.addEventListener("mousedown", (event) => {
+        this.canvas.addEventListener("pointermove", move);
+        this.canvas.addEventListener("pointerdown", (event) => {
+            this.canvas.setPointerCapture(event.pointerId);
             this.mouseDown = true;
             const point = this.pointerToResolution(event);
             this.mousePos.x = point.x;
@@ -830,7 +843,7 @@ void main() {
             this.mouseDown = false;
             this.mousePos.z = -Math.abs(this.mousePos.z);
         };
-        window.addEventListener("mouseup", release);
+        this.canvas.addEventListener("lostpointercapture", release);
     }
 
     setupKeyboard() {
@@ -894,14 +907,24 @@ void main() {
         });
     }
 
-    allocTarget(width, height) {
+    allocTarget(width, height, format) {
         const gl = this.gl;
+        const [internalFormat, type] = this.targetFormats.get(format);
         const texture = gl.createTexture();
+        if (!texture) return null;
         gl.bindTexture(gl.TEXTURE_2D, texture);
         this.setTextureComplete(texture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        if (format === "rgba32f" && !this.floatLinear) {
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        }
+        gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, gl.RGBA, type, null);
 
         const framebuffer = gl.createFramebuffer();
+        if (!framebuffer) {
+            gl.deleteTexture(texture);
+            return null;
+        }
         gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
         const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
@@ -922,27 +945,31 @@ void main() {
         if (target.framebuffer) gl.deleteFramebuffer(target.framebuffer);
     }
 
-    createRenderBuffer(name, width, height) {
+    createRenderBuffer(name, width, height, format = "rgba8") {
+        const buffer = this.renderBuffers.get(name) || { program: null, programInfo: null };
+        if (!this.targetFormats.has(format)) return false;
         width = Math.max(1, Math.floor(width));
         height = Math.max(1, Math.floor(height));
-        if (this.renderBuffers.has(name)) {
-            return this.resizeRenderBuffer(name, width, height);
+        if (buffer.width === width && buffer.height === height && buffer.format === format) {
+            return true;
         }
-        const targets = [this.allocTarget(width, height), this.allocTarget(width, height)];
+        const targets = [this.allocTarget(width, height, format), this.allocTarget(width, height, format)];
         if (!targets[0] || !targets[1]) {
             this.destroyTarget(targets[0]);
             this.destroyTarget(targets[1]);
             if (this.errorCallback) this.errorCallback("帧缓冲创建失败");
             return false;
         }
+        buffer.targets?.forEach((target) => this.destroyTarget(target));
         this.renderBuffers.set(name, {
+            ...buffer,
             targets,
             readIndex: 0,
+            previousIndex: 0,
             writeIndex: 1,
             width,
             height,
-            program: null,
-            programInfo: null,
+            format,
         });
         return true;
     }
@@ -950,24 +977,7 @@ void main() {
     resizeRenderBuffer(name, width, height) {
         const buffer = this.renderBuffers.get(name);
         if (!buffer) return false;
-        width = Math.max(1, Math.floor(width));
-        height = Math.max(1, Math.floor(height));
-        if (buffer.width === width && buffer.height === height && buffer.targets[0] && buffer.targets[1]) {
-            return true;
-        }
-        const targets = [this.allocTarget(width, height), this.allocTarget(width, height)];
-        if (!targets[0] || !targets[1]) {
-            this.destroyTarget(targets[0]);
-            this.destroyTarget(targets[1]);
-            return false;
-        }
-        buffer.targets.forEach((target) => this.destroyTarget(target));
-        buffer.targets = targets;
-        buffer.width = width;
-        buffer.height = height;
-        buffer.readIndex = 0;
-        buffer.writeIndex = 1;
-        return true;
+        return this.createRenderBuffer(name, width, height, buffer.format);
     }
 
     deleteRenderBuffer(name) {
@@ -977,6 +987,16 @@ void main() {
         if (buffer.program) this.gl.deleteProgram(buffer.program);
         this.renderBuffers.delete(name);
         this.passConfigs.delete(name);
+    }
+
+    clearPasses() {
+        // Deleting a bound program alone keeps it alive until the next draw.
+        if (this.gl) this.gl.useProgram(null);
+        for (const name of this.renderBuffers.keys()) this.deleteRenderBuffer(name);
+        this.passConfigs.clear();
+        if (this.program) this.gl.deleteProgram(this.program);
+        this.program = null;
+        this.uniforms = {};
     }
 
     clearOutputs() {
@@ -990,6 +1010,7 @@ void main() {
                 gl.clear(gl.COLOR_BUFFER_BIT);
             });
             buffer.readIndex = 0;
+            buffer.previousIndex = 0;
             buffer.writeIndex = 1;
         }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -998,11 +1019,11 @@ void main() {
             gl.texImage2D(
                 gl.TEXTURE_2D,
                 0,
-                gl.RGBA,
+                gl.RGB,
                 this.screenPrevWidth,
                 this.screenPrevHeight,
                 0,
-                gl.RGBA,
+                gl.RGB,
                 gl.UNSIGNED_BYTE,
                 null
             );

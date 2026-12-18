@@ -273,7 +273,8 @@ export class NodeView {
             if (node.channels && node.channels.length) {
                 node.channels.forEach((channel, slot) => {
                     if (channel && channel.type === 'buffer' && channel.id && this.nodes.has(channel.id)) {
-                        this.drawConnection(channel.id, node.id, slot);
+                        const previous = channel.previous || channel.id === node.id || channel.id === 'main';
+                        this.drawConnection(channel.id, node.id, slot, previous);
                     }
                 });
             } else if (node.dependencies.length > 0) {
@@ -287,7 +288,7 @@ export class NodeView {
     }
     
     // 绘制单条连接线
-    drawConnection(fromId, toId, slot = 0) {
+    drawConnection(fromId, toId, slot = 0, previous = false) {
         const fromNode = this.nodes.get(fromId);
         const toNode = this.nodes.get(toId);
         
@@ -307,7 +308,8 @@ export class NodeView {
         // 创建路径元素
         const pathElement = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         pathElement.setAttribute('d', path);
-        pathElement.setAttribute('stroke', '#3b82f6');
+        pathElement.setAttribute('stroke', previous ? 'var(--retro-yellow)' : '#3b82f6');
+        if (previous) pathElement.setAttribute('stroke-dasharray', '6 4');
         pathElement.setAttribute('stroke-width', '2');
         pathElement.setAttribute('fill', 'none');
         pathElement.setAttribute('marker-end', 'url(#arrowhead)');

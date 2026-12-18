@@ -1,13 +1,17 @@
 // 主应用程序
-import { WebGLRenderer } from './renderer.js?v=20261217c';
+import { WebGLRenderer } from './renderer.js?v=20261219b';
+import { ShaderLibrary } from './library.js?v=20261219b';
 import { CodeEditor } from './editor.js?v=20261217c';
 import { TabManager } from './tabs.js?v=20261217c';
-import { NodeView } from './nodeview.js?v=20261217c';
+import { NodeView } from './nodeview.js?v=20261219b';
+
+const DRAFT_KEY = 'shader-library-original-draft';
 
 function emptyChannel() {
     return {
         type: 'none',
         id: null,
+        previous: false,
         wrap: 'clamp',
         filter: 'linear',
         imageUrl: null,
@@ -21,16 +25,7 @@ function channelsFromIds(ids) {
     const channels = [0, 1, 2, 3].map(() => emptyChannel());
     ids.slice(0, 4).forEach((id, index) => {
         if (!id) return;
-        channels[index] = {
-            type: 'buffer',
-            id,
-            wrap: 'clamp',
-            filter: 'linear',
-            imageUrl: null,
-            textureId: null,
-            cubemapId: null,
-            faces: null
-        };
+        channels[index] = { ...emptyChannel(), type: 'buffer', id };
     });
     return channels;
 }
@@ -42,22 +37,9 @@ function letterSlot(value) {
     return 'abcd'.indexOf(match[1]);
 }
 
-function channelsFromSlots(slots) {
-    const channels = [0, 1, 2, 3].map(() => emptyChannel());
-    for (let index = 0; index < 4; index++) {
-        if (!slots[index]) continue;
-        channels[index] = {
-            type: 'buffer',
-            id: slots[index],
-            wrap: 'clamp',
-            filter: 'linear',
-            imageUrl: null,
-            textureId: null,
-            cubemapId: null,
-            faces: null
-        };
-    }
-    return channels;
+function currentDependencies(channels, id) {
+    return channels.filter((channel) => channel.type === 'buffer' && channel.id
+        && !channel.previous && channel.id !== id && channel.id !== 'main').map((channel) => channel.id);
 }
 
 function inferSharedChannels(records, idOf) {
@@ -76,7 +58,7 @@ function inferSharedChannels(records, idOf) {
         const empty = slots.findIndex((slot) => !slot);
         if (empty >= 0) slots[empty] = id;
     });
-    return channelsFromSlots(slots);
+    return channelsFromIds(slots);
 }
 
 function cloneChannels(channels) {
@@ -96,6 +78,7 @@ function normalizeChannels(channels) {
         return {
             type,
             id: src.id || null,
+            previous: type === 'buffer' && src.previous === true,
             wrap: src.wrap === 'repeat' ? 'repeat' : 'clamp',
             filter: src.filter === 'nearest' ? 'nearest' : 'linear',
             imageUrl: src.imageUrl || null,
@@ -134,6 +117,7 @@ class ShaderApp {
         this.channelRows = document.getElementById('channelRows');
         this.channelPassName = document.getElementById('channelPassName');
         this.bufferResControls = document.getElementById('bufferResControls');
+        this.bufferFormat = document.getElementById('bufferFormat');
         this.bufferResMode = document.getElementById('bufferResMode');
         this.bufferResW = document.getElementById('bufferResW');
         this.bufferResH = document.getElementById('bufferResH');
@@ -227,6 +211,17 @@ class ShaderApp {
         this.loadEditorState();
         this.loadLayoutPreference();
         this.applySplit();
+        this.library = new ShaderLibrary(this);
+        this.restoreDraftBtn = document.getElementById('restoreDraftBtn');
+        this.restoreDraftBtn.onclick = () => this.restoreDraft();
+        try {
+            if (sessionStorage.getItem(DRAFT_KEY)) {
+                this.restoreDraftBtn.classList.remove('hidden');
+                this.exampleBaseline = this.projectContent();
+            }
+        } catch {
+            // The library can still be browsed with storage disabled.
+        }
 
         setTimeout(() => {
             this.renderer.resizeCanvas();
@@ -309,6 +304,10 @@ class ShaderApp {
         this.timeSlider.addEventListener('change', endScrub);
         window.addEventListener('pointerup', endScrub);
 
+        for (const option of this.bufferFormat.options) {
+            option.disabled = !this.renderer.targetFormats?.has(option.value);
+        }
+        this.bufferFormat.addEventListener('change', () => this.commitBufferResolution());
         this.bufferResMode.addEventListener('change', () => this.commitBufferResolution());
         this.bufferResW.addEventListener('change', () => this.commitBufferResolution());
         this.bufferResH.addEventListener('change', () => this.commitBufferResolution());
@@ -355,6 +354,10 @@ class ShaderApp {
                     <option value="keyboard">KEY</option>
                 </select>
                 <select class="retro-select channel-buffer" data-slot="${slot}"></select>
+                <select class="retro-select channel-frame" aria-label="CH${slot} 采样帧" title="NOW：当前帧；PREV：上一帧。自身和 Main 只能读取上一帧。">
+                    <option value="now">NOW</option>
+                    <option value="prev">PREV</option>
+                </select>
                 <select class="retro-select channel-texture" data-slot="${slot}"></select>
                 <button type="button" class="retro-btn retro-btn-gray channel-file-btn" data-slot="${slot}">FILE</button>
                 <select class="retro-select channel-wrap" data-slot="${slot}">
@@ -368,6 +371,7 @@ class ShaderApp {
             `;
             row.querySelector('.channel-type').addEventListener('change', () => this.commitChannels());
             row.querySelector('.channel-buffer').addEventListener('change', () => this.commitChannels());
+            row.querySelector('.channel-frame').addEventListener('change', () => this.commitChannels());
             row.querySelector('.channel-wrap').addEventListener('change', () => this.commitChannels());
             row.querySelector('.channel-filter').addEventListener('change', () => this.commitChannels());
             row.querySelector('.channel-texture').addEventListener('change', () => this.commitChannels());
@@ -479,8 +483,7 @@ class ShaderApp {
         });
     }
 
-    getCommonCode() {
-        const common = this.buffers.get('common');
+    getCommonCode(common) {
         if (!common || !common.code) return '';
         return common.code
             .replace(/^\s*#version[^\n]*\n?/i, '')
@@ -560,7 +563,7 @@ class ShaderApp {
         return { lines, userStart };
     }
 
-    buildShaderSource(buffer) {
+    buildShaderSource(buffer, common = this.buffers.get('common'), webGL2 = this.renderer.isWebGL2) {
         const original = buffer.code || '';
         const hasPrecision = /precision\s+\w+\s+float\s*;/.test(original);
         const userLines = original.split('\n');
@@ -575,7 +578,7 @@ class ShaderApp {
             userStartEditor += 1;
         }
 
-        const commonCode = buffer.isCommon ? '' : this.getCommonCode();
+        const commonCode = buffer.isCommon ? '' : this.getCommonCode(common);
         const declaredIn = userLines.join('\n') + '\n' + commonCode;
         const prelude = buffer.isCommon
             ? ''
@@ -589,7 +592,7 @@ class ShaderApp {
 
         let lines = headerLines.concat(userLines);
         let userStartCompiled = headerLines.length + 1;
-        if (this.renderer.isWebGL2) {
+        if (webGL2) {
             const adjusted = this.applyWebGL2Lines(lines, userStartCompiled);
             lines = adjusted.lines;
             userStartCompiled = adjusted.userStart;
@@ -613,7 +616,14 @@ class ShaderApp {
                 : [0, 1, 2, 3].map(() => emptyChannel())
         );
         const resolution = isCommon || id === 'main' ? null : normalizeResolution(options.resolution);
-        const depIds = channels.filter((channel) => channel.type === 'buffer' && channel.id).map((channel) => channel.id);
+        const depIds = currentDependencies(channels, id);
+        const format = options.format || 'rgba8';
+        if (!isCommon && id !== 'main') {
+            const [width, height] = this.renderer.resolveSize(resolution);
+            if (!this.renderer.createRenderBuffer(id, width, height, format)) {
+                throw new Error(`${name} 无法分配 ${format.toUpperCase()} 缓存`);
+            }
+        }
         const buffer = {
             id,
             name,
@@ -621,15 +631,12 @@ class ShaderApp {
             dependencies: depIds,
             channels,
             resolution,
+            format,
             isCommon
         };
         this.buffers.set(id, buffer);
         if (!isCommon) {
             this.nodeView.createNode(id, name, depIds, null, channels);
-            if (id !== 'main') {
-                const [width, height] = this.renderer.resolveSize(resolution);
-                this.renderer.createRenderBuffer(id, width, height);
-            }
             this.renderer.setPassConfig(id, channels, resolution);
             this.preloadChannelImages(buffer);
         }
@@ -653,7 +660,12 @@ class ShaderApp {
     vec3 color = 0.5 + 0.5 * cos(iTime + uv.xyx + vec3(0.0, 2.0, 4.0));
     fragColor = vec4(color, 1.0);
 }`;
-        this.createBuffer(name, defaultCode, [], { activate: true });
+        try {
+            this.createBuffer(name, defaultCode, [], { activate: true });
+        } catch (error) {
+            this.showCompileStatus(error.message, 'error');
+            return;
+        }
         this.newBufferName.value = '';
         this.compileShader(id);
     }
@@ -888,6 +900,7 @@ class ShaderApp {
 
         if (buffer.id !== 'main') {
             const custom = !!buffer.resolution;
+            this.bufferFormat.value = buffer.format;
             this.bufferResMode.value = custom ? 'custom' : 'follow';
             this.bufferResW.value = custom ? buffer.resolution.width : (this.canvas.width || 512);
             this.bufferResH.value = custom ? buffer.resolution.height : (this.canvas.height || 512);
@@ -930,6 +943,10 @@ class ShaderApp {
             });
             if (channel.textureId) textureSelect.value = channel.textureId;
             bufferSelect.hidden = channel.type !== 'buffer';
+            const frame = row.querySelector('.channel-frame');
+            frame.hidden = bufferSelect.hidden;
+            frame.disabled = channel.id === buffer.id || channel.id === 'main';
+            frame.value = frame.disabled || channel.previous ? 'prev' : 'now';
             textureSelect.hidden = channel.type !== 'image';
             fileButton.hidden = channel.type !== 'image' && channel.type !== 'cubemap';
             if (channel.type === 'cubemap') {
@@ -955,10 +972,14 @@ class ShaderApp {
             const slot = Number(row.dataset.slot);
             const previous = buffer.channels[slot] || emptyChannel();
             const type = row.querySelector('.channel-type').value;
+            const frame = row.querySelector('.channel-frame');
+            const id = type === 'buffer' ? row.querySelector('.channel-buffer').value : previous.id;
             const textureId = type === 'image' ? (row.querySelector('.channel-texture').value || previous.textureId) : previous.textureId;
             buffer.channels[slot] = {
                 type,
-                id: type === 'buffer' ? row.querySelector('.channel-buffer').value : previous.id,
+                id,
+                previous: type === 'buffer' && (id === buffer.id || id === 'main'
+                    || (id === previous.id && frame.value === 'prev')),
                 wrap: row.querySelector('.channel-wrap').value === 'repeat' ? 'repeat' : 'clamp',
                 filter: row.querySelector('.channel-filter').value === 'nearest' ? 'nearest' : 'linear',
                 imageUrl: previous.imageUrl,
@@ -974,15 +995,20 @@ class ShaderApp {
     commitBufferResolution() {
         const buffer = this.activeBuffer();
         if (!buffer || buffer.isCommon || buffer.id === 'main') return;
-        if (this.bufferResMode.value === 'follow') {
-            buffer.resolution = null;
+        const format = this.bufferFormat.value;
+        const resolution = this.bufferResMode.value === 'follow' ? null : normalizeResolution({
+            width: this.bufferResW.value,
+            height: this.bufferResH.value
+        }) || { width: 512, height: 512 };
+        const [width, height] = this.renderer.resolveSize(resolution);
+        if (this.renderer.createRenderBuffer(buffer.id, width, height, format)) {
+            buffer.format = format;
+            buffer.resolution = resolution;
+            this.renderer.setPassConfig(buffer.id, buffer.channels, resolution);
+            this.resetTime();
         } else {
-            buffer.resolution = normalizeResolution({
-                width: this.bufferResW.value,
-                height: this.bufferResH.value
-            }) || { width: 512, height: 512 };
+            this.showCompileStatus('缓存分配失败', 'error');
         }
-        this.applyPassConfig(buffer);
         this.renderChannelPanel(buffer);
     }
 
@@ -1054,6 +1080,7 @@ class ShaderApp {
         buffer.channels[slot] = {
             ...previous,
             type: 'buffer',
+            previous: previous.id === fromId && previous.previous,
             id: fromId
         };
         this.applyPassConfig(buffer);
@@ -1096,17 +1123,11 @@ class ShaderApp {
                 if (url) channel.imageUrl = url;
             }
         });
-        const depIds = buffer.channels
-            .filter((channel) => channel.type === 'buffer' && channel.id)
-            .map((channel) => channel.id);
+        const depIds = currentDependencies(buffer.channels, buffer.id);
         buffer.dependencies = depIds;
         if (buffer.isCommon) return;
         const resolution = buffer.id === 'main' ? null : buffer.resolution;
         this.renderer.setPassConfig(buffer.id, buffer.channels, resolution);
-        if (buffer.id !== 'main') {
-            const [width, height] = this.renderer.resolveSize(resolution);
-            this.renderer.resizeRenderBuffer(buffer.id, width, height);
-        }
         this.nodeView.updateNode(buffer.id, buffer.name, depIds, buffer.channels);
         this.preloadChannelImages(buffer);
     }
@@ -1141,7 +1162,7 @@ class ShaderApp {
 
     projectData() {
         return {
-            version: '1.2',
+            version: '1.3',
             buffers: Array.from(this.buffers.values()),
             textures: this.textures,
             cubemaps: this.cubemaps,
@@ -1157,9 +1178,115 @@ class ShaderApp {
         };
     }
 
+    projectContent() {
+        const { buffers, textures, cubemaps } = this.projectData();
+        return JSON.stringify({ buffers, textures, cubemaps });
+    }
+
+    canLeaveExample() {
+        return !this.exampleBaseline || this.exampleBaseline === this.projectContent()
+            || confirm('当前副本有改动，继续会丢弃这些改动。需要保留时请先导出。确定继续？');
+    }
+
+    workspaceSnapshot() {
+        return {
+            project: this.projectData(),
+            active: this.tabManager.activeTab,
+            name: this.exportName.value,
+            editorVisible: this.editorVisible,
+            nodeView: this.isNodeView,
+            fullscreen: !!this.previewFullscreen,
+            running: this.renderer.isRunning,
+            paused: this.renderer.isPaused,
+            time: this.renderer.currentTime
+        };
+    }
+
+    applySnapshot(snapshot) {
+        const { project } = snapshot;
+        this.applyLayout(project.layout);
+        this.editorVisible = snapshot.editorVisible;
+        this.applySplit();
+        if (this.isNodeView !== snapshot.nodeView) {
+            this.isNodeView = snapshot.nodeView;
+            this.syncEditorMode();
+            this.toggleViewBtn.querySelector('span:last-child').textContent = this.isNodeView ? 'CODE' : 'NODE';
+        }
+        if (!!this.previewFullscreen !== snapshot.fullscreen) this.togglePreviewFullscreen();
+        this.exportName.value = snapshot.name;
+        // A broken shader is still a valid draft. Restore the text even if it won't compile.
+        this.loadProjectBuffers(project.buffers, project.textures, project.cubemaps);
+        if (snapshot.active) this.tabManager.switchTab(snapshot.active);
+        if (this.isNodeView) this.nodeView.relayout();
+        this.resetTime();
+        if (snapshot.running) {
+            this.renderer.start();
+            this.renderer.setTime(snapshot.time);
+            if (snapshot.paused) this.renderer.pause();
+        } else {
+            this.renderer.stop();
+        }
+        this.updatePlayButtons();
+    }
+
+    loadExample(project, title) {
+        if (!this.canLeaveExample()) return false;
+        const previous = this.workspaceSnapshot();
+        const first = !this.exampleBaseline;
+        if (first) {
+            try {
+                // A tab-local backup survives reloads and never overwrites SAVE.
+                sessionStorage.setItem(DRAFT_KEY, JSON.stringify(previous));
+            } catch {
+                throw new Error('无法备份原草稿，请先导出项目并释放浏览器存储空间。');
+            }
+        }
+        this.restoreDraftBtn.classList.remove('hidden');
+        try {
+            const compiled = this.loadProjectBuffers(project.buffers, project.textures, project.cubemaps);
+            if (!compiled || !this.renderer.program) throw new Error('主画布编译失败');
+            this.exportName.value = title;
+            this.editorVisible = true;
+            this.applySplit();
+            if (this.isNodeView) this.toggleView();
+            if (this.previewFullscreen) this.togglePreviewFullscreen();
+            this.editor.refresh();
+            this.renderer.resizeCanvas();
+            this.resetTime();
+            this.renderer.start();
+            this.updatePlayButtons();
+            this.exampleBaseline = this.projectContent();
+            return true;
+        } catch (error) {
+            this.applySnapshot(previous);
+            if (first) this.clearDraft();
+            throw error;
+        }
+    }
+
+    clearDraft() {
+        sessionStorage.removeItem(DRAFT_KEY);
+        this.exampleBaseline = null;
+        this.restoreDraftBtn.classList.add('hidden');
+    }
+
+    restoreDraft() {
+        if (!this.canLeaveExample()) return;
+        try {
+            const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY));
+            if (!draft?.project?.buffers) throw new Error('找不到原草稿');
+            this.applySnapshot(draft);
+            this.clearDraft();
+        } catch (error) {
+            this.showCompileStatus('草稿恢复失败', 'error');
+            console.error(error);
+        }
+    }
+
     saveToStorage() {
         try {
             localStorage.setItem('shader-renderer-project', JSON.stringify(this.projectData()));
+            if (this.exampleBaseline) this.exampleBaseline = this.projectContent();
             this.saveLayoutPreference();
             this.showCompileStatus('SAVED', 'success');
         } catch (error) {
@@ -1182,7 +1309,53 @@ class ShaderApp {
         }
     }
 
+    projectPasses(records, renderer = this.renderer) {
+        const shared = inferSharedChannels(records, (name) => this.bufferId(name));
+        return records.map((record) => {
+            const id = record.id || this.bufferId(record.name);
+            const format = record.format || 'rgba8';
+            if (!renderer.targetFormats.has(format)) {
+                throw new Error(`${record.name}：当前设备不支持 ${format} 渲染缓存`);
+            }
+            const channels = normalizeChannels(record.channels) || (record.dependencies?.length
+                ? channelsFromIds(record.dependencies)
+                : cloneChannels(shared));
+            return {
+                ...record, id, channels, format,
+                resolution: normalizeResolution(record.resolution),
+                isCommon: record.isCommon || id === 'common'
+            };
+        });
+    }
+
+    prepareExample(project, renderer) {
+        if (!Array.isArray(project?.buffers)) throw new Error('示例文件缺少渲染步骤');
+        const passes = this.projectPasses(project.buffers, renderer);
+        const ids = new Set(passes.map((pass) => pass.id));
+        if (!ids.has('main') || ids.size !== passes.length || passes.some((pass) =>
+            !pass.id || pass.id !== this.bufferId(pass.name) || typeof pass.code !== 'string'
+            || pass.isCommon !== (pass.id === 'common')
+            || pass.channels.some((channel) => channel.type !== 'none' &&
+                (channel.type !== 'buffer' || !ids.has(channel.id) || channel.id === 'common'))
+        )) throw new Error('示例的渲染步骤或通道无效');
+
+        // Never inherit the editor's common code when previewing an older demo.
+        const common = passes.find((pass) => pass.isCommon) || null;
+        for (const pass of passes) {
+            if (pass.isCommon) continue;
+            if (pass.id !== 'main' && !renderer.createRenderBuffer(pass.id, ...renderer.resolveSize(pass.resolution), pass.format)) {
+                throw new Error('预览显存不足');
+            }
+            renderer.setPassConfig(pass.id, pass.channels, pass.resolution);
+            const { source } = this.buildShaderSource(pass, common, renderer.isWebGL2);
+            const result = renderer.setShader(source, pass.id);
+            if (!result.success) throw new Error(`${pass.name} 编译失败：${result.error.split('\n')[0]}`);
+        }
+    }
+
     loadProjectBuffers(records, textures, cubemaps) {
+        const list = this.projectPasses(records || []);
+        clearTimeout(this.compileTimeout);
         this.textures = Array.isArray(textures) ? textures.map((texture) => ({
             id: texture.id,
             name: texture.name || texture.id,
@@ -1202,31 +1375,14 @@ class ShaderApp {
         this.buffers.clear();
         this.tabManager.clear();
         this.nodeView.clear();
-        Array.from(this.renderer.renderBuffers.keys()).forEach((name) => {
-            this.renderer.deleteRenderBuffer(name);
-        });
-        this.renderer.passConfigs.clear();
-        if (this.renderer.program) {
-            this.renderer.gl.deleteProgram(this.renderer.program);
-            this.renderer.program = null;
-        }
-
-        const list = records || [];
-        const sharedChannels = inferSharedChannels(list, (name) => this.bufferId(name));
+        this.renderer.clearPasses();
 
         list.forEach((buffer) => {
-            const id = buffer.id || this.bufferId(buffer.name);
-            let channels = normalizeChannels(buffer.channels);
-            if (!channels) {
-                const deps = buffer.dependencies || [];
-                channels = deps.length > 0
-                    ? channelsFromIds(deps)
-                    : cloneChannels(sharedChannels);
-            }
             this.createBuffer(buffer.name, buffer.code, buffer.dependencies || [], {
-                channels,
+                channels: buffer.channels,
+                format: buffer.format,
                 resolution: buffer.resolution || null,
-                isCommon: buffer.isCommon || id === 'common',
+                isCommon: buffer.isCommon,
                 activate: false
             });
         });
@@ -1235,11 +1391,13 @@ class ShaderApp {
         const first = list[0];
         if (first) this.tabManager.switchTab(first.id || this.bufferId(first.name));
 
-        list.forEach((buffer) => {
-            const id = buffer.id || this.bufferId(buffer.name);
-            if (id !== 'main' && id !== 'common') this.compileShader(id);
-        });
-        if (this.buffers.has('main')) this.compileShader('main');
+        let compiled = true;
+        for (const { id } of list) {
+            if (id === 'main' || id === 'common') continue;
+            if (!this.renderer.renderBuffers.has(id) || !this.compileShader(id).success) compiled = false;
+        }
+        if (this.buffers.has('main') && !this.compileShader('main').success) compiled = false;
+        return compiled;
     }
 
     loadCRTState() {
@@ -1278,7 +1436,10 @@ class ShaderApp {
         } catch (error) {
             layout = null;
         }
-        if (!layout) layout = this.pendingProjectLayout;
+        this.applyLayout(layout || this.pendingProjectLayout);
+    }
+
+    applyLayout(layout) {
         if (!layout) return;
         this.splitRatio = this.parseSplit(layout);
         if (layout.aspectRatio && this.aspectRatioSelect.querySelector(`option[value="${layout.aspectRatio}"]`)) {
@@ -1299,6 +1460,7 @@ class ShaderApp {
         try {
             const layout = this.layoutData();
             localStorage.setItem('shader-renderer-layout', JSON.stringify(layout));
+            if (this.exampleBaseline) return;
             const data = localStorage.getItem('shader-renderer-project');
             if (data) {
                 const project = JSON.parse(data);
@@ -1351,6 +1513,7 @@ class ShaderApp {
 
     dispose() {
         if (this.canvasResizeObserver) this.canvasResizeObserver.disconnect();
+        if (this.library) this.library.dispose();
         if (this.editor) this.editor.dispose();
         if (this.renderer) this.renderer.dispose();
     }
