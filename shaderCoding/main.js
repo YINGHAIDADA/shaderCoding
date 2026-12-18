@@ -134,10 +134,6 @@ class ShaderApp {
         this.shotBtn = document.getElementById('shotBtn');
         this.fullBtn = document.getElementById('fullBtn');
 
-        this.fpsDisplay = document.getElementById('fpsDisplay');
-        this.timeDisplay = document.getElementById('timeDisplay');
-        this.frameDisplay = document.getElementById('frameDisplay');
-        this.resolutionDisplay = document.getElementById('resolutionDisplay');
         this.compileStatus = document.getElementById('compileStatus');
 
         this.playBtn = document.getElementById('playBtn');
@@ -257,7 +253,7 @@ class ShaderApp {
         this.stopBtn.addEventListener('click', () => {
             this.renderer.stop();
             this.updatePlayButtons();
-            this.updateInfo({ fps: 0, time: 0, frame: 0, width: this.canvas.width, height: this.canvas.height });
+            this.updateInfo({ time: 0 });
         });
         this.resetBtn.addEventListener('click', () => this.resetTime());
         this.resetTimeBtn.addEventListener('click', () => this.resetTime());
@@ -304,7 +300,6 @@ class ShaderApp {
             const value = parseFloat(this.timeSlider.value);
             this.renderer.setTime(value);
             this.timeReadout.textContent = value.toFixed(2);
-            this.timeDisplay.textContent = value.toFixed(2);
         });
         const endScrub = () => {
             this.timeScrubbing = false;
@@ -837,10 +832,6 @@ class ShaderApp {
             if (target && this.bufferResW.valueAsNumber !== target.width) this.bufferResW.value = target.width;
             if (target && this.bufferResH.valueAsNumber !== target.height) this.bufferResH.value = target.height;
         }
-        this.fpsDisplay.textContent = Math.round(info.fps || 0);
-        this.timeDisplay.textContent = (info.time || 0).toFixed(2);
-        this.frameDisplay.textContent = info.frame || 0;
-        this.resolutionDisplay.textContent = (info.width || 0) + 'x' + (info.height || 0);
         if (!this.timeScrubbing) {
             const time = info.time || 0;
             if (time > parseFloat(this.timeSlider.max)) {
@@ -861,8 +852,6 @@ class ShaderApp {
         this.renderer.resetTime();
         this.timeSlider.value = '0';
         this.timeReadout.textContent = '0.00';
-        this.timeDisplay.textContent = '0.00';
-        this.frameDisplay.textContent = '0';
     }
 
     syncEditorMode() {

@@ -1,4 +1,5 @@
 const MB = 1024 * 1024;
+const windowKey = 'shader-profiler-window';
 const bytes = { rgba8: 4, rgba16f: 8, rgba32f: 16 };
 const ms = value => Number.isFinite(value) ? (value < .01 ? '<0.01' : value.toFixed(2)) : '—';
 
@@ -11,6 +12,75 @@ export class ProfilerPanel {
         this.button.disabled = !this.renderer.profiler;
         this.button.onclick = () => this.toggle(this.panel.hidden);
         document.getElementById('profilerClose').onclick = () => this.toggle(false);
+        this.setupWindow();
+    }
+
+    setupWindow() {
+        const panel = this.panel;
+        const handle = document.getElementById('profilerHandle');
+        const opacity = document.getElementById('profilerOpacity');
+        const output = document.getElementById('profilerOpacityValue');
+        try {
+            const saved = JSON.parse(localStorage.getItem(windowKey));
+            if (Number.isFinite(saved?.opacity)) opacity.value = saved.opacity;
+            if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) this.position = saved;
+        } catch {
+            // Storage is optional; the controls still work for this session.
+        }
+        const save = () => {
+            try {
+                localStorage.setItem(windowKey, JSON.stringify({ ...this.position, opacity: opacity.valueAsNumber }));
+            } catch {
+                // Keep the in-memory settings if storage is full or disabled.
+            }
+        };
+        const applyOpacity = () => {
+            panel.style.opacity = opacity.valueAsNumber / 100;
+            output.value = `${opacity.value}%`;
+        };
+        applyOpacity();
+        opacity.oninput = applyOpacity;
+        opacity.onchange = save;
+
+        let drag = null;
+        handle.onpointerdown = event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            const { left, top } = panel.getBoundingClientRect();
+            drag = { id: event.pointerId, dx: event.clientX - left, dy: event.clientY - top };
+            handle.setPointerCapture(event.pointerId);
+        };
+        handle.onpointermove = event => {
+            if (drag?.id !== event.pointerId) return;
+            this.place(event.clientX - drag.dx, event.clientY - drag.dy);
+        };
+        handle.onlostpointercapture = event => {
+            if (drag?.id !== event.pointerId) return;
+            drag = null;
+            save();
+        };
+        handle.onkeydown = event => {
+            const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+            const delta = directions[event.key];
+            if (!delta) return;
+            event.preventDefault();
+            const step = event.shiftKey ? 1 : 10;
+            this.place(panel.offsetLeft + delta[0] * step, panel.offsetTop + delta[1] * step);
+            save();
+        };
+        this.keepInView = () => {
+            if (!panel.hidden) this.place(this.position?.x ?? panel.offsetLeft, this.position?.y ?? panel.offsetTop);
+        };
+        window.addEventListener('resize', this.keepInView);
+        this.resizeObserver = new ResizeObserver(this.keepInView);
+        this.resizeObserver.observe(panel);
+    }
+
+    place(x, y) {
+        const left = Math.max(0, Math.min(x, window.innerWidth - this.panel.offsetWidth));
+        const top = Math.max(0, Math.min(y, window.innerHeight - this.panel.offsetHeight));
+        this.position = { x: left, y: top };
+        this.panel.style.left = `${left}px`;
+        this.panel.style.top = `${top}px`;
     }
 
     toggle(open) {
@@ -22,6 +92,7 @@ export class ProfilerPanel {
         profile.enabled = open;
         if (open) {
             this.refresh();
+            this.keepInView();
             this.timer = setInterval(() => this.refresh(), 250);
             if (!this.renderer.isPaused) this.renderer.schedule();
         } else {
@@ -89,5 +160,7 @@ export class ProfilerPanel {
 
     dispose() {
         clearInterval(this.timer);
+        this.resizeObserver.disconnect();
+        window.removeEventListener('resize', this.keepInView);
     }
 }

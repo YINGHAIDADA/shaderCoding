@@ -9,7 +9,7 @@
     left: 14px;
     z-index: 110;
     width: min(356px, calc(100vw - 28px));
-    max-height: calc(100dvh - 148px);
+    max-height: calc(100dvh - 16px);
     overflow: auto;
     padding: 12px;
     border: 3px solid;
@@ -27,8 +27,46 @@
     justify-content: space-between;
     gap: 2px 8px;
 }
+#profiler header {
+    position: sticky;
+    top: -12px;
+    background: inherit;
+    padding: 8px 0;
+    margin-top: -8px;
+}
+#profilerHandle {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 30px;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+}
+#profilerHandle::before {
+    content: '';
+    width: 10px;
+    height: 16px;
+    background: radial-gradient(circle, var(--retro-text-dim) 1px, transparent 1.5px) 0 0 / 5px 5px;
+}
+#profilerHandle:active { cursor: grabbing; }
+#profilerHandle:focus-visible { outline: 2px solid var(--retro-green); }
 #profiler header strong { font: 10px var(--pixel-font); }
 #profileState { margin-left: auto; color: var(--retro-green); }
+.profiler-opacity {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 4ch;
+    align-items: center;
+    gap: 10px;
+    color: #d4c8ed;
+}
+#profilerOpacity {
+    width: 100%;
+    accent-color: var(--retro-green);
+    cursor: pointer;
+}
+#profilerOpacityValue { text-align: right; color: var(--retro-green); }
 #profilerClose {
     cursor: pointer;
     font: 20px/1 monospace;
