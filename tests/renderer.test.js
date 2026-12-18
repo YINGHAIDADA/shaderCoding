@@ -27,12 +27,18 @@ test('Himalayas consumes clouds, not the noise lookup; history cannot reorder pa
         if (pass.isCommon) continue;
         renderer.setPassConfig(pass.id, pass.channels);
         if (pass.id === 'main') continue;
-        assert.equal(pass.format, 'rgba16f');
+        // D stores the previous camera matrix, not just the cloud color.
+        assert.equal(pass.format, pass.id === 'bufferd' ? 'rgba32f' : 'rgba16f');
         renderer.createRenderBuffer(pass.id, 512, 288, pass.format);
     }
     assert.equal(renderer.channelsFor('main')[1].id, 'bufferd');
     assert.equal(renderer.channelsFor('main')[2].id, 'bufferc');
     assert.deepEqual(renderer.channelsFor('bufferd').map(c => c.id), ['buffera', 'bufferd', 'bufferc', 'bufferb']);
+    for (const id of ['bufferc', 'bufferd']) {
+        const camera = renderer.channelsFor(id)[1];
+        assert.equal(camera.id, 'bufferd');
+        assert.equal(camera.previous, true);
+    }
     for (const id of ['buffera', 'bufferb', 'bufferc']) {
         assert.deepEqual(renderer.dependenciesOf(id), []);
     }
