@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { demoFilesFromListing, mergeCatalog } from '../shaderCoding/library.js';
+import { coverSrc, demoFilesFromListing, mergeCatalog } from '../shaderCoding/library.js';
 
 const listing = `<h1>Directory listing for /shaderCoding/demo/</h1>
 <ul>
@@ -19,6 +19,13 @@ test('directory listings contribute shader files and skip the manifest and folde
     ]);
     assert.equal(demoFilesFromListing('<html><body>应用页面</body></html>'), null);
     assert.deepEqual(demoFilesFromListing('<h1>Directory listing for /empty/</h1><ul></ul>'), []);
+});
+
+test('generated covers keep their data URL', () => {
+    const data = 'data:image/jpeg;base64,aaaa';
+    assert.equal(coverSrc(data), data);
+    assert.equal(coverSrc(''), '');
+    assert.match(coverSrc('covers/forest.webp'), /\/covers\/forest\.webp$/);
 });
 
 test('new demo files appear after the curated manifest entries', () => {

@@ -1,7 +1,14 @@
 import { WebGLRenderer } from './renderer.js?v=20261219f';
 
 const FAVORITES = 'shader-library-favorites';
+const COVER_CACHE = 'shader-library-covers';
 const demoUrl = new URL('./demo/', import.meta.url);
+
+export function coverSrc(cover, base = demoUrl) {
+    if (!cover) return '';
+    if (/^(data:|blob:|https?:)/i.test(cover)) return cover;
+    return new URL(cover, base).href;
+}
 
 async function readJson(path, signal) {
     const response = await fetch(new URL(path, demoUrl), { signal });
@@ -60,7 +67,7 @@ function normalizeCatalogItem(item, generated) {
         title: item.title || item.file.replace(/\.json$/i, ''),
         cover: item.cover || '',
         tags: tags.length ? tags : (generated ? ['新增'] : []),
-        hint: item.hint || (generated ? '这个项目还没有介绍。封面、标签和说明写在 demo/manifest.json。' : ''),
+        hint: item.hint || (generated ? '封面会自动截取。标题、标签和介绍仍可写在 demo/manifest.json。' : ''),
         source: item.source || (generated ? 'demo 目录' : '项目示例'),
         license: item.license || '未注明',
         url: item.url || '',
@@ -85,6 +92,133 @@ async function loadCatalog(signal) {
         if (!listed) throw error;
     }
     return mergeCatalog(listed, curated);
+}
+
+function readCoverCache() {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(COVER_CACHE) || '{}');
+        return saved && typeof saved === 'object' ? saved : {};
+    } catch {
+        return {};
+    }
+}
+
+// Renders one still frame for demos that have no authored cover.
+class CoverStudio {
+    constructor(app) {
+        this.app = app;
+        this.canvas = document.createElement('canvas');
+        this.canvas.width = 512;
+        this.canvas.height = 288;
+        this.cache = readCoverCache();
+        this.failed = new Set();
+        this.queued = new Set();
+        this.queue = [];
+    }
+
+    hydrate(items) {
+        for (const item of items) {
+            if (!item.cover && this.cache[item.file]) item.cover = this.cache[item.file];
+        }
+    }
+
+    schedule(items) {
+        for (const item of items) {
+            if (item.cover || this.failed.has(item.file) || this.queued.has(item.file)) continue;
+            this.queued.add(item.file);
+            this.queue.push(item);
+        }
+        this.pump();
+    }
+
+    async pump() {
+        if (this.pumping) return;
+        this.pumping = true;
+        try {
+            while (this.queue.length && !this.stopped) {
+                const item = this.queue.shift();
+                try {
+                    const url = await this.capture(item);
+                    if (this.stopped) break;
+                    if (!url) {
+                        this.failed.add(item.file);
+                        continue;
+                    }
+                    this.cache[item.file] = url;
+                    item.cover = url;
+                    try {
+                        sessionStorage.setItem(COVER_CACHE, JSON.stringify(this.cache));
+                    } catch {
+                        // The picture is still shown for this page when storage is full.
+                    }
+                    this.paint(item);
+                } catch {
+                    this.failed.add(item.file);
+                }
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+        } finally {
+            this.pumping = false;
+        }
+        if (!this.stopped && this.queue.length) this.pump();
+    }
+
+    async capture(item) {
+        const project = await readJson(item.file);
+        if (this.stopped) return '';
+        this.renderer ??= new WebGLRenderer(this.canvas, { keyboard: false });
+        const renderer = this.renderer;
+        if (!renderer.gl || renderer.gl.isContextLost()) return '';
+        renderer.clearPasses();
+        this.app.prepareExample(project, renderer);
+        renderer.resetTime();
+        renderer.render();
+        renderer.currentTime = 0.8;
+        renderer.render();
+        return snapshot(renderer.gl, this.canvas);
+    }
+
+    paint(item) {
+        const images = document.querySelectorAll('#libraryGrid img');
+        for (const image of images) {
+            if (image.dataset.file !== item.file) continue;
+            image.hidden = false;
+            image.src = item.cover;
+            const screen = image.closest('.example-screen');
+            if (!screen || screen.classList.contains('live')) continue;
+            const badge = item.heavy ? '点击试玩 · 高负载' : '▶ 试玩';
+            screen.dataset.badge = badge;
+            screen.querySelector('span').textContent = badge;
+        }
+    }
+
+    stop() {
+        this.stopped = true;
+        this.queue = [];
+        this.queued.clear();
+        this.renderer?.stop();
+        this.renderer?.clearPasses();
+    }
+}
+
+function snapshot(gl, canvas) {
+    const width = canvas.width;
+    const height = canvas.height;
+    if (!width || !height) return '';
+    const pixels = new Uint8Array(width * height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    const copy = document.createElement('canvas');
+    copy.width = width;
+    copy.height = height;
+    const context = copy.getContext('2d');
+    const image = context.createImageData(width, height);
+    for (let y = 0; y < height; y++) {
+        const row = (height - 1 - y) * width * 4;
+        image.data.set(pixels.subarray(row, row + width * 4), y * width * 4);
+    }
+    context.putImageData(image, 0, 0);
+    return copy.toDataURL('image/jpeg', 0.72);
 }
 
 // A single fixed-size canvas moves between cards. Its clock and programs are
@@ -163,6 +297,7 @@ export class ShaderLibrary {
         this.detailBar = document.getElementById('libraryDetail');
         this.message = document.getElementById('libraryMessage');
         this.preview = new Preview(app, this.message);
+        this.covers = new CoverStudio(app);
         this.search = this.tools.querySelector('input');
         this.tags = this.tools.querySelector('select');
         this.onlyStars = document.getElementById('favoritesOnly');
@@ -209,6 +344,8 @@ export class ShaderLibrary {
         try {
             const items = await loadCatalog(this.manifestRequest.signal);
             if (this.manifestRequest.signal.aborted) return;
+            this.covers.stopped = false;
+            this.covers.hydrate(items);
             this.items = items;
             this.fillTags();
         } catch (error) {
@@ -220,11 +357,13 @@ export class ShaderLibrary {
             this.message.textContent = '目录刷新失败，仍显示上次的列表。';
         }
         this.showList();
+        this.covers.schedule(this.items);
     }
 
     close() {
         this.manifestRequest?.abort();
         this.preview.stop();
+        this.covers.stop();
         this.observer.disconnect();
         this.dialog.close();
         this.app.renderer.suspend('library', false);
@@ -298,14 +437,15 @@ export class ShaderLibrary {
         const screen = card.querySelector('.example-screen');
         screen.setAttribute('aria-label', `试玩${item.title}`);
         const image = screen.querySelector('img');
+        image.dataset.file = item.file;
         if (item.cover) {
             image.hidden = false;
-            image.src = new URL(item.cover, demoUrl).href;
+            image.src = coverSrc(item.cover);
         } else {
             image.hidden = true;
             image.removeAttribute('src');
         }
-        screen.dataset.badge = item.heavy ? '点击试玩 · 高负载' : '▶ 试玩';
+        screen.dataset.badge = item.cover ? (item.heavy ? '点击试玩 · 高负载' : '▶ 试玩') : '生成封面…';
         screen.querySelector('span').textContent = screen.dataset.badge;
         card.querySelector('h3').textContent = item.title;
         const tags = card.querySelector('.example-tags');
@@ -383,6 +523,8 @@ export class ShaderLibrary {
 
     dispose() {
         this.close();
+        this.covers.stop();
+        this.covers.renderer?.dispose();
         this.preview.renderer?.dispose();
     }
 }
