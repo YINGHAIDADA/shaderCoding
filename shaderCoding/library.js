@@ -9,6 +9,84 @@ async function readJson(path, signal) {
     return response.json();
 }
 
+// A static server usually prints the folder. Hosts that disable listing
+// fall back to manifest.json, so curated cards keep working.
+export function demoFilesFromListing(html) {
+    if (!/href\s*=/i.test(html)) {
+        return /directory listing|index of /i.test(html) ? [] : null;
+    }
+    const files = [];
+    const seen = new Set();
+    const pattern = /href\s*=\s*["']([^"'#]+)["']/gi;
+    let match;
+    while ((match = pattern.exec(html))) {
+        let href = match[1].split('?')[0].split('#')[0].replace(/^\.\//, '');
+        if (/^(https?:|\/\/)/i.test(href) || href.startsWith('/') || href.includes('..') || href.endsWith('/')) continue;
+        let name;
+        try {
+            name = decodeURIComponent(href);
+        } catch {
+            continue;
+        }
+        if (name.includes('/') || !/\.json$/i.test(name) || name.toLowerCase() === 'manifest.json') continue;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        files.push(name);
+    }
+    if (!files.length && !/directory listing|index of /i.test(html)) return null;
+    return files;
+}
+
+export function mergeCatalog(listed, curated) {
+    const items = (Array.isArray(curated) ? curated : []).filter((item) => item?.file);
+    if (!listed) return items.map((item) => normalizeCatalogItem(item, false));
+    const present = new Set(listed);
+    const known = new Set();
+    const merged = [];
+    for (const item of items) {
+        if (!present.has(item.file) || known.has(item.file)) continue;
+        known.add(item.file);
+        merged.push(normalizeCatalogItem(item, false));
+    }
+    const extras = listed.filter((file) => !known.has(file)).sort((a, b) => a.localeCompare(b, 'zh'));
+    for (const file of extras) merged.push(normalizeCatalogItem({ file }, true));
+    return merged;
+}
+
+function normalizeCatalogItem(item, generated) {
+    const tags = Array.isArray(item.tags) ? item.tags : [];
+    return {
+        file: item.file,
+        title: item.title || item.file.replace(/\.json$/i, ''),
+        cover: item.cover || '',
+        tags: tags.length ? tags : (generated ? ['新增'] : []),
+        hint: item.hint || (generated ? '这个项目还没有介绍。封面、标签和说明写在 demo/manifest.json。' : ''),
+        source: item.source || (generated ? 'demo 目录' : '项目示例'),
+        license: item.license || '未注明',
+        url: item.url || '',
+        heavy: !!item.heavy
+    };
+}
+
+async function loadCatalog(signal) {
+    const listed = await fetch(demoUrl, { signal }).then(async (response) => {
+        if (!response.ok) return null;
+        return demoFilesFromListing(await response.text());
+    }).catch((error) => {
+        if (error.name === 'AbortError') throw error;
+        return null;
+    });
+    let curated = [];
+    try {
+        const data = await readJson('manifest.json', signal);
+        curated = Array.isArray(data.items) ? data.items : [];
+    } catch (error) {
+        if (error.name === 'AbortError') throw error;
+        if (!listed) throw error;
+    }
+    return mergeCatalog(listed, curated);
+}
+
 // A single fixed-size canvas moves between cards. Its clock and programs are
 // independent of the editor, including when a demo is only being validated.
 class Preview {
@@ -124,20 +202,22 @@ export class ShaderLibrary {
     async open() {
         this.dialog.showModal();
         this.app.renderer.suspend('library', true);
-        this.message.textContent = '';
-        if (!this.items.length) {
-            this.random.disabled = true;
-            this.message.textContent = '正在读取示例…';
-            this.manifestRequest = new AbortController();
-            try {
-                const { items } = await readJson('manifest.json', this.manifestRequest.signal);
-                this.items = items;
-                const tags = new Set(items.flatMap((item) => item.tags));
-                for (const tag of tags) this.tags.add(new Option(tag, tag));
-            } catch (error) {
-                if (error.name !== 'AbortError') this.message.textContent = '无法读取示例库，请关闭后重试。';
+        this.message.textContent = this.items.length ? '' : '正在读取示例…';
+        this.random.disabled = true;
+        this.manifestRequest?.abort();
+        this.manifestRequest = new AbortController();
+        try {
+            const items = await loadCatalog(this.manifestRequest.signal);
+            if (this.manifestRequest.signal.aborted) return;
+            this.items = items;
+            this.fillTags();
+        } catch (error) {
+            if (error.name === 'AbortError') return;
+            if (!this.items.length) {
+                this.message.textContent = '无法读取示例库，请关闭后重试。';
                 return;
             }
+            this.message.textContent = '目录刷新失败，仍显示上次的列表。';
         }
         this.showList();
     }
@@ -150,6 +230,14 @@ export class ShaderLibrary {
         this.app.renderer.suspend('library', false);
         this.detail = null;
         this.setLoading(false);
+    }
+
+    fillTags() {
+        const current = this.tags.value;
+        while (this.tags.options.length > 1) this.tags.remove(1);
+        const tags = new Set(this.items.flatMap((item) => item.tags));
+        for (const tag of tags) this.tags.add(new Option(tag, tag));
+        if ([...this.tags.options].some((option) => option.value === current)) this.tags.value = current;
     }
 
     showList() {
@@ -209,7 +297,14 @@ export class ShaderLibrary {
         const card = document.getElementById('exampleCard').content.firstElementChild.cloneNode(true);
         const screen = card.querySelector('.example-screen');
         screen.setAttribute('aria-label', `试玩${item.title}`);
-        screen.querySelector('img').src = new URL(item.cover, demoUrl);
+        const image = screen.querySelector('img');
+        if (item.cover) {
+            image.hidden = false;
+            image.src = new URL(item.cover, demoUrl).href;
+        } else {
+            image.hidden = true;
+            image.removeAttribute('src');
+        }
         screen.dataset.badge = item.heavy ? '点击试玩 · 高负载' : '▶ 试玩';
         screen.querySelector('span').textContent = screen.dataset.badge;
         card.querySelector('h3').textContent = item.title;

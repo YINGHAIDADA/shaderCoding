@@ -1,6 +1,6 @@
 // 主应用程序
 import { WebGLRenderer } from './renderer.js?v=20261219f';
-import { ShaderLibrary } from './library.js?v=20261219f';
+import { ShaderLibrary } from './library.js?v=20261219g';
 import { ProfilerPanel } from './profiler-panel.js';
 import { CodeEditor } from './editor.js?v=20261217c';
 import { TabManager } from './tabs.js?v=20261217c';
@@ -97,6 +97,13 @@ function normalizeResolution(resolution) {
     const height = Math.max(1, Math.min(2048, Math.floor(Number(resolution.height))));
     if (!width || !height) return null;
     return { width, height };
+}
+
+function invalidExampleChannel(channel, ids) {
+    if (!channel || channel.type === 'none' || channel.type === 'keyboard') return false;
+    if (channel.type === 'image' || channel.type === 'cubemap') return false;
+    if (channel.type === 'buffer') return !channel.id || !ids.has(channel.id) || channel.id === 'common';
+    return true;
 }
 
 function clamp(value, min, max) {
@@ -1360,8 +1367,7 @@ class ShaderApp {
         if (!ids.has('main') || ids.size !== passes.length || passes.some((pass) =>
             !pass.id || pass.id !== this.bufferId(pass.name) || typeof pass.code !== 'string'
             || pass.isCommon !== (pass.id === 'common')
-            || pass.channels.some((channel) => channel.type !== 'none' &&
-                (channel.type !== 'buffer' || !ids.has(channel.id) || channel.id === 'common'))
+            || pass.channels.some((channel) => invalidExampleChannel(channel, ids))
         )) throw new Error('示例的渲染步骤或通道无效');
 
         // Never inherit the editor's common code when previewing an older demo.
