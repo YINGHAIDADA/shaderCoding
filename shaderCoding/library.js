@@ -1,4 +1,4 @@
-import { WebGLRenderer } from './renderer.js?v=20261219c';
+import { WebGLRenderer } from './renderer.js?v=20261219f';
 
 const FAVORITES = 'shader-library-favorites';
 const demoUrl = new URL('./demo/', import.meta.url);

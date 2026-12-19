@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { WebGLRenderer } from '../shaderCoding/renderer.js';
+import { WebGLRenderer, keyboardTextureData } from '../shaderCoding/renderer.js';
 
 // Run the real pass scheduler without requiring a browser or a GPU.
 function rendererForTests() {
@@ -146,6 +146,22 @@ test('static inputs are reused, mouse invalidation is selective and unused buffe
     renderer.render();
     assert.notEqual(renderer.plan, plan);
     assert.equal(draws.at(-1), 'unused');
+});
+
+test('keyboard texture uses Shadertoy rows: down, just pressed, toggle', () => {
+    const down = new Uint8Array(256);
+    const toggle = new Uint8Array(256);
+    const edge = new Uint8Array(256);
+    down[16] = 255;
+    edge[8] = 255;
+    toggle[13] = 255;
+    const data = keyboardTextureData(down, toggle, edge);
+    assert.equal(data[16 * 4], 255);
+    assert.equal(data[(256 + 8) * 4], 255);
+    assert.equal(data[(512 + 13) * 4], 255);
+    assert.equal(data[(256 + 16) * 4], 0);
+    assert.equal(data[(512 + 16) * 4], 0);
+    assert.equal(data[16 * 4 + 3], 255);
 });
 
 test('relative pass sizes track the output, explicit sizes do not', () => {

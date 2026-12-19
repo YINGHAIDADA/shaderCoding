@@ -1,6 +1,6 @@
 // 主应用程序
-import { WebGLRenderer } from './renderer.js?v=20261219c';
-import { ShaderLibrary } from './library.js?v=20261219c';
+import { WebGLRenderer } from './renderer.js?v=20261219f';
+import { ShaderLibrary } from './library.js?v=20261219f';
 import { ProfilerPanel } from './profiler-panel.js';
 import { CodeEditor } from './editor.js?v=20261217c';
 import { TabManager } from './tabs.js?v=20261217c';
@@ -494,7 +494,7 @@ class ShaderApp {
             .trim();
     }
 
-    buildPrelude(body, hasPrecision) {
+    buildPrelude(body, hasPrecision, webGL2) {
         const usesMainImage = /\bmainImage\s*\(/.test(body);
         const hasMain = /\bvoid\s+main\s*\(/.test(body);
         if (!usesMainImage || hasMain) return '';
@@ -519,12 +519,15 @@ class ShaderApp {
             const pattern = new RegExp(`\\buniform\\b[^;]*\\b${name}\\b`);
             if (!pattern.test(body)) lines.push(declaration);
         });
+        const samplerPrecision = webGL2 ? "highp " : "";
         for (let index = 0; index < 4; index++) {
             const name = `iChannel${index}`;
             const declared = new RegExp(`\\buniform\\b[^;]*\\b${name}\\b`);
             if (declared.test(body)) continue;
             const cube = new RegExp(`\\bsamplerCube\\s+${name}\\b`).test(body);
-            lines.push(cube ? `uniform samplerCube ${name};` : `uniform sampler2D ${name};`);
+            lines.push(cube
+                ? `uniform ${samplerPrecision}samplerCube ${name};`
+                : `uniform ${samplerPrecision}sampler2D ${name};`);
         }
         lines.push('void mainImage(out vec4 fragColor, in vec2 fragCoord);');
         lines.push('void main() {');
@@ -585,7 +588,7 @@ class ShaderApp {
         const declaredIn = userLines.join('\n') + '\n' + commonCode;
         const prelude = buffer.isCommon
             ? ''
-            : this.buildPrelude(declaredIn, hasPrecision || /precision\s+\w+\s+float\s*;/.test(commonCode));
+            : this.buildPrelude(declaredIn, hasPrecision || /precision\s+\w+\s+float\s*;/.test(commonCode), webGL2);
         if (prelude) {
             headerLines.push(...prelude.split('\n'), '');
         }
@@ -1523,6 +1526,10 @@ class ShaderApp {
                 if (!data.buffers) throw new Error('缺少 buffers');
                 this.loadProjectBuffers(data.buffers, data.textures, data.cubemaps);
                 if (data.layout?.renderScale) this.applyScale(data.layout.renderScale);
+                // Feedback shaders such as sf23W1 initialize only while iFrame < 2.
+                this.resetTime();
+                if (!this.renderer.isRunning) this.renderer.start();
+                this.updatePlayButtons();
                 this.showCompileStatus('IMPORTED', 'success');
             } catch (error) {
                 this.showCompileStatus('IMPORT FAIL', 'error');

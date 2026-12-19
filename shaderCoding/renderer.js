@@ -5,6 +5,20 @@ import { ShaderCompiler } from './compiler.js';
 
 const MAX_TEXTURE_EDGE = 2048;
 
+// Shadertoy 键盘是 256×3：第 0 行按住，第 1 行本帧刚按下，第 2 行开关。
+export function keyboardTextureData(keyDown, keyToggle, keyEdge) {
+    const data = new Uint8Array(256 * 3 * 4);
+    for (let i = 0; i < 256; i++) {
+        data[i * 4] = keyDown[i];
+        data[i * 4 + 3] = 255;
+        data[(256 + i) * 4] = keyEdge[i];
+        data[(256 + i) * 4 + 3] = 255;
+        data[(512 + i) * 4] = keyToggle[i];
+        data[(512 + i) * 4 + 3] = 255;
+    }
+    return data;
+}
+
 export class WebGLRenderer {
     constructor(canvas, { keyboard = true } = {}) {
         this.canvas = canvas;
@@ -257,7 +271,8 @@ export class WebGLRenderer {
             const bracket = info.name.indexOf("[");
             const name = bracket === -1 ? info.name : info.name.slice(0, bracket);
             if (uniforms[name] === undefined) {
-                uniforms[name] = gl.getUniformLocation(program, name);
+                // WebGL requires the [0] suffix; a bare array name returns null.
+                uniforms[name] = gl.getUniformLocation(program, info.name);
             }
         }
         return uniforms;
@@ -884,6 +899,7 @@ export class WebGLRenderer {
 
     setupMouseTracking() {
         const move = (event) => {
+            this.syncModifiers(event);
             const point = this.pointerToResolution(event);
             this.mousePos.x = point.x;
             this.mousePos.y = point.y;
@@ -894,8 +910,11 @@ export class WebGLRenderer {
             this.invalidate('mouse');
         };
         this.canvas.addEventListener("pointermove", move);
+        this.canvas.tabIndex = 0;
         this.canvas.addEventListener("pointerdown", (event) => {
+            this.canvas.focus({ preventScroll: true });
             this.canvas.setPointerCapture(event.pointerId);
+            this.syncModifiers(event);
             this.mouseDown = true;
             const point = this.pointerToResolution(event);
             this.mousePos.x = point.x;
@@ -913,27 +932,38 @@ export class WebGLRenderer {
         this.canvas.addEventListener("lostpointercapture", release);
     }
 
+    setKey(code, down) {
+        const value = down ? 255 : 0;
+        if (this.keyDown[code] === value) return;
+        if (down) {
+            this.keyEdge[code] = 255;
+            this.keyToggle[code] = this.keyToggle[code] ? 0 : 255;
+        } else {
+            this.keyEdge[code] = 0;
+        }
+        this.keyDown[code] = value;
+        this.keyboardDirty = true;
+        this.invalidate("keyboard");
+    }
+
+    syncModifiers(event) {
+        this.setKey(16, !!event.shiftKey);
+    }
+
     setupKeyboard() {
         window.addEventListener("keydown", (event) => {
             if (this.isTypingTarget(event.target) || event.repeat) return;
+            if (event.target === this.canvas && (event.key === "Backspace" || event.key === " " || event.key.startsWith("Arrow"))) {
+                event.preventDefault();
+            }
             const code = event.keyCode & 255;
             if (!code) return;
-            if (!this.keyDown[code]) {
-                this.keyEdge[code] = 255;
-                this.keyToggle[code] = this.keyToggle[code] ? 0 : 255;
-            }
-            this.keyDown[code] = 255;
-            this.keyboardDirty = true;
-            this.invalidate('keyboard');
+            this.setKey(code, true);
         });
         window.addEventListener("keyup", (event) => {
-            if (this.isTypingTarget(event.target)) return;
             const code = event.keyCode & 255;
-            if (!code) return;
-            this.keyDown[code] = 0;
-            this.keyEdge[code] = 0;
-            this.keyboardDirty = true;
-            this.invalidate('keyboard');
+            if (!code || !this.keyDown[code]) return;
+            this.setKey(code, false);
         });
     }
 
@@ -947,20 +977,15 @@ export class WebGLRenderer {
 
     uploadKeyboard() {
         if (!this.keyboardDirty || !this.keyboardTexture) return;
-        const data = new Uint8Array(256 * 3 * 4);
-        for (let i = 0; i < 256; i++) {
-            data[i * 4] = this.keyDown[i];
-            data[i * 4 + 3] = 255;
-            data[(256 + i) * 4] = this.keyToggle[i];
-            data[(256 + i) * 4 + 3] = 255;
-            data[(512 + i) * 4] = this.keyEdge[i];
-            data[(512 + i) * 4 + 3] = 255;
-        }
+        const data = keyboardTextureData(this.keyDown, this.keyToggle, this.keyEdge);
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, this.keyboardTexture);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 3, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        const replay = this.keyEdge.some((value) => value !== 0);
         this.keyEdge.fill(0);
-        this.keyboardDirty = false;
+        // The press bit is only valid for the frame that was just uploaded.
+        this.keyboardDirty = replay;
+        if (replay) this.schedule();
     }
 
     setupContextLoss() {
@@ -1008,6 +1033,25 @@ export class WebGLRenderer {
         return { texture, framebuffer };
     }
 
+    copyRenderedTargets(buffer, targets, width, height) {
+        const gl = this.gl;
+        if (!this.isWebGL2 || !gl.blitFramebuffer || !buffer.targets?.length) return false;
+        const filter = buffer.format === "rgba32f" && !this.floatLinear ? gl.NEAREST : gl.LINEAR;
+        gl.getError();
+        const count = Math.min(buffer.targets.length, targets.length);
+        for (let i = 0; i < count; i++) {
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, buffer.targets[i].framebuffer);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets[i].framebuffer);
+            gl.blitFramebuffer(
+                0, 0, buffer.width, buffer.height,
+                0, 0, width, height,
+                gl.COLOR_BUFFER_BIT, filter
+            );
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return gl.getError() === gl.NO_ERROR;
+    }
+
     destroyTarget(target) {
         if (!target) return;
         const gl = this.gl;
@@ -1031,13 +1075,18 @@ export class WebGLRenderer {
             if (this.errorCallback) this.errorCallback("帧缓冲创建失败");
             return false;
         }
+        const sameFormat = buffer.format === format && buffer.targets?.length;
+        const preserved = sameFormat && this.copyRenderedTargets(buffer, targets, width, height);
+        // A wiped feedback buffer never reinitializes while iFrame stays above 1.
+        if (buffer.targets?.length && !preserved) this.frameCount = 0;
+        const readIndex = preserved ? Math.min(buffer.readIndex || 0, targets.length - 1) : 0;
         buffer.targets?.forEach((target) => this.destroyTarget(target));
         this.renderBuffers.set(name, {
             ...buffer,
             targets,
-            readIndex: 0,
-            previousIndex: 0,
-            writeIndex: targets.length - 1,
+            readIndex,
+            previousIndex: readIndex,
+            writeIndex: targets.length > 1 && preserved ? 1 - readIndex : targets.length - 1,
             width,
             height,
             format,

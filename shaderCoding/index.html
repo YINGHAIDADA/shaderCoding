@@ -702,6 +702,10 @@
             max-height: 100%;
         }
 
+        #canvasStage canvas:focus {
+            outline: none;
+        }
+
         #resizer {
             min-height: 0;
             min-width: 0;
@@ -949,7 +953,7 @@
     <div id="workspace">
         <div id="canvasContainer" class="retro-panel-inset">
             <div id="canvasStage">
-                <canvas id="glCanvas"></canvas>
+                <canvas id="glCanvas" tabindex="0"></canvas>
             </div>
         </div>
 
@@ -1105,6 +1109,6 @@
             </div>
         </article>
     </template>
-    <script type="module" src="./main.js?v=20261219c"></script>
+    <script type="module" src="./main.js?v=20261219f"></script>
 </body>
 </html>
