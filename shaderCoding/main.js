@@ -1,6 +1,6 @@
 // 主应用程序
-import { WebGLRenderer } from './renderer.js?v=20261219f';
-import { ShaderLibrary } from './library.js?v=20261219h';
+import { WebGLRenderer } from './renderer.js?v=20261219j';
+import { ShaderLibrary } from './library.js?v=20261219j';
 import { ProfilerPanel } from './profiler-panel.js';
 import { CodeEditor } from './editor.js?v=20261217c';
 import { TabManager } from './tabs.js?v=20261217c';

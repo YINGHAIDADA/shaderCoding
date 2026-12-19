@@ -948,6 +948,8 @@ export class WebGLRenderer {
 
     syncModifiers(event) {
         this.setKey(16, !!event.shiftKey);
+        this.setKey(17, !!event.ctrlKey);
+        this.setKey(18, !!event.altKey);
     }
 
     setupKeyboard() {

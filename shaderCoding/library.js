@@ -1,4 +1,4 @@
-import { WebGLRenderer } from './renderer.js?v=20261219f';
+import { WebGLRenderer } from './renderer.js?v=20261219j';
 
 const FAVORITES = 'shader-library-favorites';
 const COVER_CACHE = 'shader-library-covers';
