@@ -16,8 +16,7 @@ async function readJson(path, signal) {
     return response.json();
 }
 
-// A static server usually prints the folder. Hosts that disable listing
-// fall back to manifest.json, so curated cards keep working.
+// The dev server prints the folder. Only project JSON files become examples.
 export function demoFilesFromListing(html) {
     if (!/href\s*=/i.test(html)) {
         return /directory listing|index of /i.test(html) ? [] : null;
@@ -44,54 +43,26 @@ export function demoFilesFromListing(html) {
     return files;
 }
 
-export function mergeCatalog(listed, curated) {
-    const items = (Array.isArray(curated) ? curated : []).filter((item) => item?.file);
-    if (!listed) return items.map((item) => normalizeCatalogItem(item, false));
-    const present = new Set(listed);
-    const known = new Set();
-    const merged = [];
-    for (const item of items) {
-        if (!present.has(item.file) || known.has(item.file)) continue;
-        known.add(item.file);
-        merged.push(normalizeCatalogItem(item, false));
-    }
-    const extras = listed.filter((file) => !known.has(file)).sort((a, b) => a.localeCompare(b, 'zh'));
-    for (const file of extras) merged.push(normalizeCatalogItem({ file }, true));
-    return merged;
-}
-
-function normalizeCatalogItem(item, generated) {
-    const tags = Array.isArray(item.tags) ? item.tags : [];
-    return {
-        file: item.file,
-        title: item.title || item.file.replace(/\.json$/i, ''),
-        cover: item.cover || '',
-        tags: tags.length ? tags : (generated ? ['新增'] : []),
-        hint: item.hint || (generated ? '封面会自动截取。标题、标签和介绍仍可写在 demo/manifest.json。' : ''),
-        source: item.source || (generated ? 'demo 目录' : '项目示例'),
-        license: item.license || '未注明',
-        url: item.url || '',
-        heavy: !!item.heavy
-    };
+export function catalogFromFiles(files) {
+    return [...files].sort((a, b) => a.localeCompare(b, 'zh')).map((file) => ({
+        file,
+        title: file.replace(/\.json$/i, ''),
+        cover: '',
+        tags: [],
+        hint: '',
+        source: '',
+        license: '',
+        url: '',
+        heavy: false
+    }));
 }
 
 async function loadCatalog(signal) {
-    const listed = await fetch(demoUrl, { signal }).then(async (response) => {
-        if (!response.ok) return null;
-        return demoFilesFromListing(await response.text());
-    }).catch((error) => {
-        if (error.name === 'AbortError') throw error;
-        return null;
-    });
-    let curated = [];
-    try {
-        const data = await readJson('manifest.json', signal);
-        curated = Array.isArray(data.items) ? data.items : [];
-    } catch (error) {
-        if (error.name === 'AbortError') throw error;
-        if (!listed) throw error;
-    }
-    return mergeCatalog(listed, curated);
+    const response = await fetch(demoUrl, { signal });
+    if (!response.ok) throw new Error(`读取示例目录失败 (${response.status})`);
+    const listed = demoFilesFromListing(await response.text());
+    if (!listed) throw new Error('服务器没有列出示例目录');
+    return catalogFromFiles(listed);
 }
 
 function readCoverCache() {
@@ -330,8 +301,11 @@ export class ShaderLibrary {
         this.observer = new IntersectionObserver((entries) => {
             for (const entry of entries) {
                 if (!entry.isIntersecting && entry.target === this.preview.screen) this.preview.stop();
+                if (!entry.isIntersecting) continue;
+                const item = this.items.find((entryItem) => entryItem.file === entry.target.dataset.file);
+                if (item) this.covers.schedule([item]);
             }
-        }, { root: this.grid });
+        }, { root: this.grid, rootMargin: '240px' });
     }
 
     async open() {
@@ -357,7 +331,6 @@ export class ShaderLibrary {
             this.message.textContent = '目录刷新失败，仍显示上次的列表。';
         }
         this.showList();
-        this.covers.schedule(this.items);
     }
 
     close() {
@@ -376,7 +349,9 @@ export class ShaderLibrary {
         while (this.tags.options.length > 1) this.tags.remove(1);
         const tags = new Set(this.items.flatMap((item) => item.tags));
         for (const tag of tags) this.tags.add(new Option(tag, tag));
-        if ([...this.tags.options].some((option) => option.value === current)) this.tags.value = current;
+        this.tags.hidden = tags.size === 0;
+        if (this.tags.hidden) this.tags.value = '';
+        else if ([...this.tags.options].some((option) => option.value === current)) this.tags.value = current;
     }
 
     showList() {
@@ -415,15 +390,7 @@ export class ShaderLibrary {
         this.tools.hidden = true;
         this.detailBar.hidden = false;
         this.message.textContent = '';
-        const credit = document.getElementById('libraryCredit');
-        const source = document.createElement(item.url ? 'a' : 'span');
-        source.textContent = item.source;
-        if (item.url) {
-            source.href = item.url;
-            source.target = '_blank';
-            source.rel = 'noopener noreferrer';
-        }
-        credit.replaceChildren(source, ` · ${item.license} · ${item.file}`);
+        document.getElementById('libraryCredit').textContent = item.file;
         this.grid.classList.add('detail');
         const card = this.card(item);
         this.grid.replaceChildren(card);
@@ -435,6 +402,7 @@ export class ShaderLibrary {
     card(item) {
         const card = document.getElementById('exampleCard').content.firstElementChild.cloneNode(true);
         const screen = card.querySelector('.example-screen');
+        screen.dataset.file = item.file;
         screen.setAttribute('aria-label', `试玩${item.title}`);
         const image = screen.querySelector('img');
         image.dataset.file = item.file;
@@ -449,6 +417,7 @@ export class ShaderLibrary {
         screen.querySelector('span').textContent = screen.dataset.badge;
         card.querySelector('h3').textContent = item.title;
         const tags = card.querySelector('.example-tags');
+        tags.hidden = item.tags.length === 0;
         tags.textContent = (this.detail ? item.tags : item.tags.slice(-3)).join(' · ');
         tags.title = item.tags.join(' · ');
         card.querySelector('.example-hint').textContent = item.hint;

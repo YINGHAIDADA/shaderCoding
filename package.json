@@ -4,9 +4,9 @@
   "description": "一个基于WebGL的实时shader编辑和渲染工具",
   "type": "module",
   "scripts": {
-    "dev": "python3 -m http.server 8000",
-    "serve": "python -m SimpleHTTPServer 8000",
-    "start": "python3 -m http.server 8000"
+    "dev": "python3 -m http.server 8000 --directory shaderCoding",
+    "serve": "python3 -m http.server 8000 --directory shaderCoding",
+    "start": "python3 -m http.server 8000 --directory shaderCoding"
   },
   "keywords": ["webgl", "shader", "glsl", "realtime", "editor"],
   "author": "",
