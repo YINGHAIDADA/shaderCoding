@@ -1,0 +1,237 @@
+{
+  "version": "1.4",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "vec4 GetChannel0(vec2 uv)\n{\n    uv = clamp(uv, vec2(0.001), vec2(0.999));\n    uv *= BUFFER_SIZE / iResolution.xy;\n    return texture(iChannel0, uv);\n}\n\nvec4 GetChannel1(vec2 uv)\n{\n    uv = fract(uv);\n    uv *= BUFFER_SIZE / iResolution.xy;\n    return texture(iChannel1, uv);\n}\n\nvec4 map(vec3 p, out float erosion)\n{\n    vec2 uv = p.xz + vec2(0.5) - vec2(0.5) / BUFFER_SIZE;\n    \n    vec4 tex = GetChannel0(uv);\n    float height = tex.x;\n    vec3 normal = tex.yzz;\n    normal.y = sqrt(1.0 - dot(normal.xz, normal.xz)); // Recover Y\n    \n    erosion = tex.w;\n    \n    return vec4(height, normal);\n}\n\n// Ray marching\nfloat march(vec3 ro, vec3 rd, out vec3 normal, out int material, out float s_t)\n{\n    s_t = 9999.0;\n    \n    vec3 boxNormal;\n    vec2 box = boxIntersection(ro, rd, vec3(0.5, 1.0, 0.5), boxNormal);\n    \n    if (box.y < 0.0)\n    {\n        return -1.0;\n    }\n    \n    float tStart = max(0.0, box.x) + 1e-2;\n    float tEnd = box.y - 1e-2;\n    \n    material = M_GROUND;\n\n    float stepSize = 0.0;\n    float stepScale = 1.0;\n    float t = tStart;\n    float altitude = 0.0;\n    for (int i = 0; i < 32; i++)\n    {\n        vec3 pos = ro + rd * t;\n        \n        float foo;\n        vec4 tex = map(pos, foo);\n        float h = tex.x;\n        normal = tex.yzw;\n        \n        altitude = pos.y - h;\n        \n        s_t = max(0.0, min(s_t, altitude / t));\n        \n        if (altitude < 0.0)\n        {\n            if (i < 1) // Sides\n            {\n                /*\n                if (diff < -0.1) // Bottom\n                {\n                    return -1.0;\n                }\n                */\n                if (pos.y < 0.35) // Flat bottom\n                {\n                    s_t = 9999.0;\n                    return -1.0;\n                }\n                normal = boxNormal;\n                material = M_STRATA;\n                break;\n            }\n        }\n        \n        if (altitude < 0.0)\n        {\n            // Step back (contact/edge refinement)\n            stepScale *= 0.5;\n            t -= stepSize * stepScale;\n        }\n        else\n        {\n            // Step forward\n            // Accelerate the ray by distance to terrain. This would result in horrible aliasing if we didn't do refinement above\n            stepSize = abs(altitude) + 1e-2;\n            //stepSize = (tEnd - tStart) / float(stepCount);\n            t += stepSize * stepScale;\n        }\n    }\n    \n    if (t > tEnd)\n    {\n        s_t = 9999.0;\n        return -1.0;\n    }\n    \n#ifdef WATER\n    vec3 waterNormal;\n    vec2 water = boxIntersection(ro, rd, vec3(0.5, WATER_HEIGHT, 0.5), waterNormal);\n    if ((water.y > 0.0 && (water.x < t || t < 0.0)) && material != M_STRATA)\n    {\n        t = max(0.0, water.x);\n        normal = waterNormal;\n        material = M_WATER;\n    }\n    else\n#endif\n\n    if (box.y < 0.0)\n    {\n        return -1.0;\n    }\n\n    return t;\n}\n\nvec3 GetReflection(vec3 p, vec3 r, vec3 sun, float smoothness)\n{\n    vec3 refl = SkyColor(r, sun) * 4.0;\n    \n    vec3 foo;\n    float r_t;\n    int r_material;\n    march(p, r, foo, r_material, r_t);\n    return refl * (1.0 - exp(-r_t * 10.0 * sq(smoothness)));\n}\n\n// Main image output\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord)\n{\n#ifdef SHOW_BUFFER\n    float debugWidth = iResolution.y / 3.0;\n#else\n    float debugWidth = 0.0;\n#endif\n\n    // ==========================================================================================\n    // Set up camera\n    // ==========================================================================================\n    vec2 cameraAngle = vec2(iTime * TIME_CAM_SPIN + sin(iTime) * TIME_CAM_WOBBLE - PI * 0.9, -0.17 * PI);\n    //vec2 cameraAngle = vec2(sin(iTime) * 0.1 - PI * 0.8, -0.17 * PI);\n    float cameraDistance = 5.0;\n    \n    // Intro animation\n    cameraAngle.x -= exp(-iTime * 5.0) * 4.0;\n    cameraDistance += exp(-iTime * 5.0) * 5.0;\n        \n    if (iMouse.z > 0.5)\n    {\n        cameraAngle.x = PI / 2.0;\n        cameraAngle.y = -0.2 * PI;\n    }\n    \n    vec3 ro = vec3(0.0, 0.325, 0.0);\n    vec3 rd = CameraRay(11.0, iResolution.xy, fragCoord.xy - vec2(debugWidth / 2.0, 0.0));\n    \n    mat3 rot = CameraRotation(cameraAngle.yx);\n    rd = rot * rd;\n    ro = rot * ro + rot * vec3(0, 0, cameraDistance);\n    \n    // ==========================================================================================\n    // Ray march\n    // ==========================================================================================\n    vec4 foo;\n    vec3 normal;\n    int material;\n    float t = march(ro, rd, normal, material, foo.w);\n    \n    // ==========================================================================================\n    // Shade\n    // ==========================================================================================\n#ifdef FIXED_SUN\n    vec3 sun = normalize(vec3(-1.0, 0.4, 0.05));\n#else\n    vec3 sun = rot * normalize(vec3(-1.0, 0.1, 0.25));\n#endif\n    \n    vec3 fogColor = 1.0 - exp(-SkyColor(rd, sun) * 2.0);\n    \n    vec3 color;\n    \n    if (t < 0.0)\n    {\n        // Sky\n        color = fogColor * (1.0 + pow(fragCoord.y / iResolution.y, 3.0) * 3.0) * 0.5;\n#ifdef SHOW_NORMALS\n        color = vec3(0.5, 0.5, 1.0);\n#endif\n    }\n    else\n    {\n        vec3 pos = ro + rd * t;\n        \n        float erosion;\n        //float h = map(pos, erosion).x;\n        float diff = pos.y - map(pos, erosion).x;\n        \n        vec4 breakupTex = vec4(0.0);\n        \n#ifdef DETAIL_TEXTURE\n        breakupTex = GetChannel1(pos.xz + 0.5);\n        vec3 breakupNormal = breakupTex.zyw;\n        if (material != M_STRATA)\n        {\n            normal = normalize(normal + breakupNormal.xzy * 0.1);\n        }            \n#endif\n        float breakup = breakupTex.x;\n\n        vec3 f0 = vec3(0.04);\n        float smoothness = 0.0;\n        float reflAmount = 0.0;\n        float occlusion = 1.0;\n        \n        vec3 r = reflect(rd, normal);\n        \n        vec3 diffuseColor = vec3(0.5);\n        if (material == M_GROUND)\n        {\n#ifndef GREYSCALE\n            occlusion = saturate(erosion + 0.5);\n            \n            // Cliffs / Dirt\n            diffuseColor = CLIFF_COLOR * smoothstep(0.4, 0.52, pos.y);\n            //diffuseColor = mix(diffuseColor, DIRT_COLOR, smoothstep(0.8, 0.9, normal.y - erosion * 0.1 + breakup * 0.05));\n            diffuseColor = mix(diffuseColor, DIRT_COLOR, smoothstep(0.3, 0.0, occlusion - 0.2 + breakup * 1.0));\n            \n            // Grass\n            vec3 grassMix = mix(GRASS_COLOR1, GRASS_COLOR2, smoothstep(0.4, 0.6, pos.y - erosion * 0.05 + breakup * 0.3));\n            //diffuseColor = mix(diffuseColor, grassMix, smoothstep(0.8, 0.95, normal.y - erosion * 0.2 + breakup * 0.1));\n            diffuseColor = mix(diffuseColor, grassMix, smoothstep(WATER_HEIGHT + 0.05, WATER_HEIGHT + 0.02, pos.y + 0.01 + (occlusion - 0.8) * 0.05 - breakup * 0.02) * smoothstep(0.8, 1.0, normal.y + breakup * 0.1));\n            \n            // Snow\n            diffuseColor = mix(diffuseColor, vec3(1.0), smoothstep(0.53, 0.6, pos.y + breakup * 0.1));\n    #ifdef WATER\n            // Sand (beach)\n            diffuseColor = mix(diffuseColor, SAND_COLOR, smoothstep(WATER_HEIGHT + 0.005, WATER_HEIGHT, pos.y + breakup * 0.01));\n    #endif\n            diffuseColor *= 1.0 + breakup * 0.5;\n#endif\n        }\n        else if (material == M_STRATA)\n        {\n#ifndef GREYSCALE\n            vec3 strata = smoothstep(0.0, 1.0, cos(diff * vec3(130.0, 190.0, 250.0)));\n            diffuseColor = vec3(0.3);\n            diffuseColor = mix(diffuseColor, vec3(0.50), strata.x);\n            diffuseColor = mix(diffuseColor, vec3(0.55), strata.y);\n            diffuseColor = mix(diffuseColor, vec3(0.60), strata.z);\n            \n            diffuseColor *= exp(diff * 10.0) * vec3(1.0, 0.9, 0.7);\n#endif\n        }\n        else if (material == M_WATER)\n        {\n            float shore = normal.y > 1e-2 ? exp(-diff * 60.0) : 0.0;\n            float foam = normal.y > 1e-2 ? smoothstep(0.005, 0.0, diff + breakup * 0.005) : 0.0;\n        \n            diffuseColor = mix(WATER_COLOR, WATER_SHORE_COLOR, shore);\n            \n            diffuseColor = mix(diffuseColor, vec3(1.0), foam);\n            \n            //f0 = vec3(0.2);\n            smoothness = 0.95;\n        }\n        \n        float shadow = 1.0;\n        \n#ifdef SHADOWS\n        if (material != M_STRATA)\n        {\n            // Shadow ray\n            float s_t;\n            int s_material;\n            march(pos + vec3(0.0, 1.0, 0.0) * 1e-4, sun, foo.xyz, s_material, s_t);\n            shadow = 1.0 - exp(-s_t * 20.0);\n            //fragColor = vec4(shadow, shadow, shadow, 1.0);\n            //return;\n        }\n#endif\n\n        // Ambient\n        color = diffuseColor * SkyColor(normal, sun) * occlusion * Fd_Lambert();\n        // Direct\n        color += Shade(diffuseColor, f0, smoothness, normal, -rd, sun, SUN_COLOR * shadow);\n        // Bounce\n        color += diffuseColor * SUN_COLOR * (dot(normal, sun * vec3(1.0,-1.0, 1.0)) * 0.5 + 0.5) * Fd_Lambert() / PI;\n        // Reflection\n        color += GetReflection(pos, r, sun, smoothness) * F_Schlick(f0, dot(-rd, normal));\n        // Fog\n        float fog = exp(-t * t * smoothstep(WATER_HEIGHT, WATER_HEIGHT - 0.5, pos.y) * 0.5);\n        //color = mix(fogColor, color, fog);\n        \n        //color = vec3(exp(-max(0.0, -erosion * 2.0)));\n        //color = vec3(occlusion);\n\n#ifdef SHOW_DIFFUSE\n        color = pow(diffuseColor, vec3(1.0 / 2.2));\n#elif defined(SHOW_NORMALS)\n        color = normal.xzy * 0.5 + 0.5;\n#endif\n    }\n    \n    vec3 boxNormal;\n    vec2 box = boxIntersection(ro, rd, vec3(0.5, 1.0, 0.5), boxNormal);\n    \n    float costh = dot(rd, sun);\n    float phaseR = PhaseRayleigh(costh);\n    float phaseM = PhaseMie(costh, 0.6);\n    \n    vec2 od = vec2(0.0);\n    vec3 tsm;\n    vec3 sct = vec3(0.0);\n    float rayLength = (t > 0.0 ? t : box.y) - box.x;\n    float stepSize = rayLength / 16.0;\n    for (float i = 0.0; i < 16.0; i++)\n    {\n        vec3 p = ro + rd * (box.x + (i + 0.5) * stepSize);\n        \n        float h = max(0.0, p.y - 0.35);\n        //float d = exp(-h * 5.0);\n        float d = 1.0 - saturate(h / 0.2);\n        \n        if (p.y < 0.35)\n        {\n            d = 0.0;\n        }\n        \n        float densityR = d * 1e5;\n        float densityM = d * 1e5;\n        \n        od += stepSize * vec2(densityR, densityM);\n        \n        tsm = exp(-(od.x * C_RAYLEIGH + od.y * C_MIE));\n        \n        sct += tsm * C_RAYLEIGH * phaseR * densityR * stepSize;\n        sct += tsm * C_MIE * phaseM * densityM * stepSize;\n    }\n    \n    color = color * tsm + sct * 10.0;\n\n#if !defined(SHOW_NORMALS) && !defined(SHOW_DIFFUSE)\n    color = Tonemap_ACES(color);\n    color = pow(color, vec3(1.0 / 2.2));\n#endif\n\n    // Dither\n    color += texture(iChannel2, mod(fragCoord.xy, iChannelResolution[2].xy) / iChannelResolution[2].xy).xxx / 255.0;\n\n#ifdef SHOW_BUFFER\n    vec2 debugUV = fragCoord / debugWidth;\n    debugUV.x = 1.0 - debugUV.x;\n    if (debugUV.x > 0.0 && debugUV.x < 1.0 && debugUV.y > 0.0 && debugUV.y < 3.0)\n    {\n        vec4 tex = GetChannel0(fract(debugUV));\n        vec3 normal = tex.yzz;\n        normal.y = sqrt(1.0 - dot(normal.xz,normal.xz));\n        color = debugUV.y > 2.0 ? normal.xzy * 0.5 + 0.5 : debugUV.y > 1.0 ? tex.xxx * 2.5 - 0.75 : tex.www * 0.5 + 0.5;\n    }\n#endif\n    \n    fragColor = vec4(color, 1.0);\n}",
+      "dependencies": [
+        "a",
+        "b"
+      ],
+      "channels": [
+        {
+          "type": "buffer",
+          "id": "a",
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "buffer",
+          "id": "b",
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        }
+      ],
+      "resolution": null,
+      "format": "rgba8",
+      "isCommon": false
+    },
+    {
+      "id": "common",
+      "name": "common",
+      "code": "// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。\n// 版本声明写在具体 Buffer 顶部，这里的版本行会被去掉。\n/*\n==========================================================================================\n\nThis shader is a fork of clayjohn's awesome \"Eroded Terrain Noise\":\nhttps://www.shadertoy.com/view/MtGcWh\n\nThe original function seemed to have some biasing problems which I've attempted to fix.\nI also wanted to improve the visualization to really show how great the result is.\nI take no credit for the actual noise/math. I simply wanted to help showcase it.\n\n==========================================================================================\n*/\n\n/*\n==========================================================================================\n\nErosion parameters\n\n==========================================================================================\n*/\n\n// The overall erosion scale.\n// This is the most important parameter to get right first when applying the erosion\n// filter to a height function. Try with the width of a mountain divided by five to ten.\n// Value changes can cause abrupt changes in output, especially far away from the origin,\n// so this parameter is not well suited for animation or for modulation by other functions.\n#define EROSION_SCALE 0.08333\n//#define EROSION_SCALE (0.08*pow(2.0, 2.0*sin(iTime*0.25)))\n\n// The depth of the gullies created.\n// The erosion strength is relative to the erosion scale, and values between 0 and 0.5\n// usually produce good results.\n#define EROSION_STRENGTH 0.16\n\n// The frequency of gullies is based on the slope length raised to the slope power.\n// Note that at sufficiently low gully frequencies, the depth decreases too, since cosine\n// wave peaks from different cells blend together. This means gullies effectively disappear\n// at flat slopes, such as at mountain peaks. The slope power controls the falloff.\n//\n// 1.0 : Produces smooth mountain peaks and ridges.\n// 0.5 : Produces shaper mountain peaks and ridges.\n#define EROSION_SLOPE_POWER 0.6\n//#define EROSION_SLOPE_POWER (0.5 + 0.5 * sin(iTime*0.5))\n\n// Gullies are based on stripes within Voronoi-like cells. The cell scale is relative to\n// the overall erosion scale, and values close to 1 usually produce good results. Smaller\n// values produce more grainy gullies while larger values produce longer unbroken gullies.\n// Tiny values make erosion disappear while huge values produce chaotic curved gullies.\n// Value changes can cause abrupt changes in output, especially far away from the origin,\n// so this parameter is not well suited for animation or for modulation by other functions.\n#define EROSION_CELL_SCALE 1.0\n//#define EROSION_CELL_SCALE pow(2.0, 1.0-2.0*sin(iTime*0.25))\n\n// A value between -1.0 and 1.0 which controls the degree to which the erosion raises or\n// lowers the terrain height.\n//\n// -1.0 : Only lowers the terrain.\n// -0.5 : Mostly lowers the terrain, but peaks may be slightly raised.\n//  0.0 : In theory neutral, but in practise it raises more than lowers.\n//  1.0 : Only raises the terrain.\n#define EROSION_HEIGHT_OFFSET -0.5\n\n#define EROSION_OCTAVES 5\n\n#define EROSION_GAIN 0.5\n//#define EROSION_GAIN (0.3 + 0.3 * sin(iTime*0.5))\n\n#define EROSION_LACUNARITY 2.0\n//#define EROSION_LACUNARITY (2.0 + 1.0 * sin(iTime*0.5))\n\n// Debug slider comparing the heightmap with and without erosion\n#define COMPARISON_SLIDER\n\n/*\n==========================================================================================\n\nThe stuff below is not strictly related to the erosion effect\n\n==========================================================================================\n*/\n\n#define PI 3.14159265358979\n#define DEG_TO_RAD (PI / 180.0)\n#define saturate(x) clamp(x, 0.0, 1.0)\n#define sq(x) (x*x)\n\n// Limit the work area of Buffer A/B to speed things up\n#define BUFFER_SIZE vec2(min(min(iResolution.x, iResolution.y), 768.0))\n\n// Base height noise parameters\n#define HEIGHT_TILES 3.0\n#define HEIGHT_OCTAVES 3\n#define HEIGHT_AMP 0.25\n#define HEIGHT_GAIN 0.1\n#define HEIGHT_LACUNARITY 2.0\n\n// Renderer settings\n\n#define SHADOWS\n#define WATER\n#define WATER_HEIGHT 0.465\n#define DETAIL_TEXTURE\n//#define GREYSCALE\n//#define SHOW_DIFFUSE\n//#define SHOW_NORMALS\n#define SHOW_BUFFER\n\n#define M_GROUND 0\n#define M_STRATA 1\n#define M_WATER  2\n\n#define CLIFF_COLOR    vec3(0.22, 0.2, 0.2)\n#define DIRT_COLOR     vec3(0.6, 0.5, 0.4)\n#define GRASS_COLOR1   vec3(0.15, 0.3, 0.1)\n#define GRASS_COLOR2   vec3(0.4, 0.5, 0.2)\n#define SAND_COLOR     vec3(0.8, 0.7, 0.6)\n\n#define WATER_COLOR vec3(0.0, 0.05, 0.1)\n#define WATER_SHORE_COLOR vec3(0.0, 0.25, 0.25)\n\n//#define FIXED_SUN\n#define SUN_COLOR (vec3(1.0, 0.98, 0.95) * 2.0)\n#define AMBIENT_COLOR (vec3(0.3, 0.5, 0.7) * 0.1)\n\n#define TIME_SCROLL_OFFSET (cos(iTime * 0.2371) * 0.5)\n#define TIME_CAM_SPIN 0.1\n#define TIME_CAM_WOBBLE 0.1 * 0.0\n\nvec2 hash( in vec2 x ) \n{\n    const vec2 k = vec2( 0.3183099, 0.3678794 );\n    x = x * k + k.yx;\n    return -1.0 + 2.0 * fract(16.0 * k * fract( x.x * x.y * (x.x + x.y)));\n}\n\n// from https://www.shadertoy.com/view/XdXBRH\nvec3 noised( in vec2 p )\n{\n    vec2 i = floor( p );\n    vec2 f = fract( p );\n\n    vec2 u = f*f*f*(f*(f*6.0-15.0)+10.0);\n    vec2 du = 30.0*f*f*(f*(f-2.0)+1.0); \n    \n    vec2 ga = hash( i + vec2(0.0, 0.0) );\n    vec2 gb = hash( i + vec2(1.0, 0.0) );\n    vec2 gc = hash( i + vec2(0.0, 1.0) );\n    vec2 gd = hash( i + vec2(1.0, 1.0) );\n    \n    float va = dot( ga, f - vec2(0.0, 0.0) );\n    float vb = dot( gb, f - vec2(1.0, 0.0) );\n    float vc = dot( gc, f - vec2(0.0, 1.0) );\n    float vd = dot( gd, f - vec2(1.0, 1.0) );\n\n    return vec3( va + u.x*(vb-va) + u.y*(vc-va) + u.x*u.y*(va-vb-vc+vd),\n        ga + u.x*(gb-ga) + u.y*(gc-ga) + u.x*u.y*(ga-gb-gc+gd) +\n        du * (u.yx*(va-vb-vc+vd) + vec2(vb,vc) - va));\n}\n\nvec3 RNM(vec3 n1, vec3 n2)\n{\n    n1 += vec3( 0.0,  0.0, 1.0);\n    n2 *= vec3(-1.0, -1.0, 1.0);\n    return n1 * dot(n1, n2) / n1.z - n2;\n}\n\n// https://iquilezles.org/articles/intersectors\nvec2 boxIntersection( in vec3 ro, in vec3 rd, vec3 boxSize, out vec3 outNormal ) \n{\n    vec3 m = 1.0/rd; // can precompute if traversing a set of aligned boxes\n    vec3 n = m*ro;   // can precompute if traversing a set of aligned boxes\n    vec3 k = abs(m)*boxSize;\n    vec3 t1 = -n - k;\n    vec3 t2 = -n + k;\n    float tN = max( max( t1.x, t1.y ), t1.z );\n    float tF = min( min( t2.x, t2.y ), t2.z );\n    if( tN>tF || tF<0.0) return vec2(-1.0); // no intersection\n    outNormal = -sign(rd)*step(t1.yzx,t1.xyz)*step(t1.zxy,t1.xyz);\n    return vec2( tN, tF );\n}\n\n// https://www.shadertoy.com/view/XsB3Rm\nvec3 CameraRay(float fov, vec2 size, vec2 pos)\n{\n    vec2 xy = pos - size * 0.5;\n    float cot_half_fov = tan( ( 90.0 - fov * 0.5 ) * DEG_TO_RAD);    \n    float z = size.y * 0.5 * cot_half_fov;\n    return normalize( vec3( xy, -z ) );\n}\nmat3 CameraRotation(vec2 angle)\n{\n    vec2 c = cos(angle);\n    vec2 s = sin(angle);\n    return mat3(\n        c.y      ,  0.0, -s.y,\n        s.y * s.x,  c.x,  c.y * s.x,\n        s.y * c.x, -s.x,  c.y * c.x\n    );\n}\n\nvec3 SkyColor(vec3 rd, vec3 sun)\n{\n    float costh = dot(rd, sun);\n    return AMBIENT_COLOR * PI * (1.0 - abs(costh) * 0.8);\n}\n\nvec3 Tonemap_ACES(vec3 x)\n{\n    // Narkowicz 2015, \"ACES Filmic Tone Mapping Curve\"\n    const float a = 2.51;\n    const float b = 0.03;\n    const float c = 2.43;\n    const float d = 0.59;\n    const float e = 0.14;\n    return (x * (a * x + b)) / (x * (c * x + d) + e);\n}\n\n//------------------------------------------------------------------------------\n// BRDF\n// https://www.shadertoy.com/view/XlKSDR\n//------------------------------------------------------------------------------\n\nfloat pow5(float x)\n{\n    float x2 = x * x;\n    return x2 * x2 * x;\n}\n\nfloat D_GGX(float linearRoughness, float NoH, const vec3 h)\n{\n    // Walter et al. 2007, \"Microfacet Models for Refraction through Rough Surfaces\"\n    float oneMinusNoHSquared = 1.0 - NoH * NoH;\n    float a = NoH * linearRoughness;\n    float k = linearRoughness / (oneMinusNoHSquared + a * a);\n    float d = k * k * (1.0 / PI);\n    return d;\n}\n\nfloat V_SmithGGXCorrelated(float linearRoughness, float NoV, float NoL)\n{\n    // Heitz 2014, \"Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs\"\n    float a2 = linearRoughness * linearRoughness;\n    float GGXV = NoL * sqrt((NoV - a2 * NoV) * NoV + a2);\n    float GGXL = NoV * sqrt((NoL - a2 * NoL) * NoL + a2);\n    return 0.5 / (GGXV + GGXL);\n}\n\nvec3 F_Schlick(const vec3 f0, float VoH)\n{\n    // Schlick 1994, \"An Inexpensive BRDF Model for Physically-Based Rendering\"\n    return f0 + (vec3(1.0) - f0) * pow5(1.0 - VoH);\n}\n\nfloat F_Schlick(float f0, float f90, float VoH)\n{\n    return f0 + (f90 - f0) * pow5(1.0 - VoH);\n}\n\nfloat Fd_Burley(float linearRoughness, float NoV, float NoL, float LoH)\n{\n    // Burley 2012, \"Physically-Based Shading at Disney\"\n    float f90 = 0.5 + 2.0 * linearRoughness * LoH * LoH;\n    float lightScatter = F_Schlick(1.0, f90, NoL);\n    float viewScatter  = F_Schlick(1.0, f90, NoV);\n    return lightScatter * viewScatter * (1.0 / PI);\n}\n\nfloat Fd_Lambert()\n{\n    return 1.0 / PI;\n}\n\nvec3 Shade(vec3 diffuse, vec3 f0, float smoothness, vec3 n, vec3 v, vec3 l, vec3 lc)\n{\n    vec3 h = normalize(v + l);\n\n    float NoV = abs(dot(n, v)) + 1e-5;\n    float NoL = saturate(dot(n, l));\n    float NoH = saturate(dot(n, h));\n    float LoH = saturate(dot(l, h));\n\n    float roughness = 1.0 - smoothness;\n    float linearRoughness = roughness * roughness;\n    float D = D_GGX(linearRoughness, NoH, h);\n    float V = V_SmithGGXCorrelated(linearRoughness, NoV, NoL);\n    vec3 F = F_Schlick(f0, LoH);\n    vec3 Fr = (D * V) * F;\n\n    vec3 Fd = diffuse * Fd_Burley(linearRoughness, NoV, NoL, LoH);\n\n    return (Fd + Fr) * lc * NoL;\n}\n\n//------------------------------------------------------------------------------\n// Atmosphere\n//------------------------------------------------------------------------------\n\n#define C_RAYLEIGH (vec3(5.802, 13.558, 33.100) * 1e-6)\n#define C_MIE (vec3(3.996,  3.996,  3.996) * 1e-6)\n\nfloat PhaseRayleigh (float costh)\n{\n\treturn 3.0 * (1.0 + costh * costh) / (16.0 * PI);\n}\n\nfloat PhaseMie(float costh, float g)\n{\n\tg = min(g, 0.9381);\n\tfloat k = 1.55*g - 0.55*g*g*g;\n\tfloat kcosth = k*costh;\n\treturn (1.0 - k*k) / ((4.0 * PI) * (1.0-kcosth) * (1.0-kcosth));\n}",
+      "dependencies": [],
+      "channels": [
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        }
+      ],
+      "resolution": null,
+      "format": "rgba8",
+      "isCommon": true
+    },
+    {
+      "id": "a",
+      "name": "A",
+      "code": "/*\nComment by Rune Skovbo Johansen :\n\n\tThis shader is originally derived from Fewes' highly polished \"Terrain Erosion Noise\":\n\thttps://www.shadertoy.com/view/7ljcRW\n\n\tI wanted to make the erosion effect easier to apply to any height function as a filter.\n\tI first split out the erosion part into a standalone function, but when applying it to new\n\tterrains, it was still counter-intuitive and error-prone figuring out which parameter\n\tcombinations would produce sensible results.\n\n\tInvestigating the code more in depth, I found a number of places where the derivatives were not\n\tconsistent with the heights.\n\n\t 1) In the original Erosion function (renamed to Gullies in my code) the derivatives were 2*pi\n\t    times too small.\n\t 2) In the Heightmap function, the heights were halved to bring them from [-1, 1] range to\n\t    [0, 1] range, but the derivatives were not halved too, making them two times too large.\n\t 3) In the erosion loop, the input coordinates to the Erosion function (now Gullies) were\n\t    multiplied by EROSION_TILES (default 4), making the derivatives too small by that factor.\n\t 4) In the derivatives passed to the Erosion function (now Gullies), the part from the\n\t    original slope and the part from previous gullies could be manipulated independently\n\t\twith the variables EROSION_SLOPE_STRENGTH and EROSION_BRANCH_STRENGTH, producing resulting\n\t\tderivatives that might have a different slope direction than the actual surface.\n        By default EROSION_SLOPE_STRENGTH and EROSION_BRANCH_STRENGTH were both 3 though.\n\t 5) The height delta between the eroded terrain and the original terrain was multiplied by a\n\t    small EROSION_STRENGTH value (default 0.04), making the final surface not match up with\n\t\tthe derivatives the erosion calculations were based on.\n\n\tAll these inconsistencies in the derivatives meant that the gullies were not always created\n\talong the direction of steepest descent, i.e. the direction water would run down the slope.\n\tIt also meant the final derivatives had no guarantee of matching the actual surface.\n    \n    Funnily enough though, when using the default parameter values, the discrepancies in 1), 3),\n    and 5) essentially cancel out, as 2*pi * 4 * 0.04 is very close to 1. That's probably why\n    Fewes' results look very natural despite the discrepancies in the calculations.\n\n\tAfter fixing the derivatives I was pleased to see that the gullies branched out very nicely\n\twithout any need for an EROSION_BRANCH_STRENGTH variable, and that there was no need to scale\n\tthe erosion delta with any final EROSION_STRENGTH adjustment factor. I cannot be certain that\n\tthere aren't still any derivative inconsistencies left (or introduced by me), but in any case,\n\tresults from the filter seem to be more consistent and predictable, without relying on\n\tarbitrary constants.\n\n\tThe refactored code treats the surface slopes prior to each erosion iteration the same way,\n\tgiving no special treatment to the initial input slopes. An EROSION_STRENGTH parameter\n\t(unrelated to the original of the same name) controls the depth of the gullies, which affects\n\tboth height and derivatives. Gullies naturally branch out more the higher the EROSION_STRENGTH\n\tparameter is, since the surface slope is affected more by the gullies.\n\n\tThe eroded effect in the original shader had rather rounded mountain peaks and ridges. I've\n\tadded an EROSION_SLOPE_POWER parameter which can control the sharpness. Since it only modifies\n\tthe length of the input derivatives passed to the Gullies function, no inconsistencies in gully\n\tdirections or final derivatives are introduced.\n\n\tI've consolidated all scale dependent variables into a single EROSION_SCALE parameter to make\n\tit easier to make the erosion work for heightmaps of different scales. When trying to use the\n\terosion filter on a height function, the most important thing is to ensure that the horizontal\n\tand vertical scale of the height function use the same units, and that the derivatives of the\n\theight function are correct. The second most important is to find a fitting EROSION_SCALE\n\tvalue - try with the width of a mountain divided by five to ten. Results should be decent with\n\tall other parameters left at default values.\n\n\tThe gullies in each iteration come from a type of noise with strong directionality, produced by\n\tblending between sine wave stripes contributed by each cell in a Voronoi-like pattern. I've\n\tintroduced an EROSION_CELL_SCALE parameter which can be used to control the cell size (relative\n\tto the EROSION_SCALE), independently from gully widths or depths. The cell size represents a\n\ttrade-off: Smaller values decrease the lengths of gullies, making them appear more grainy.\n\tLarger values produce chaotic curved gullies, caused by the rotation of the gully stripes (to\n\tmatch the slope direction) producing more sideways gully movement the larger the cells are.\n\nComment by Fewes from https://www.shadertoy.com/view/7ljcRW :\n\n\tThis shader is a fork of clayjohn's awesome \"Eroded Terrain Noise\":\n\thttps://www.shadertoy.com/view/MtGcWh\n\n\tThe original function seemed to have some biasing problems which I've attempted to fix.\n\tI also wanted to improve the visualization to really show how great the result is.\n\tI take no credit for the actual noise/math. I simply wanted to help showcase it.\n\nComment by Clay John from https://www.shadertoy.com/view/MtGcWh :\n\n\tThis shader is the result of a long time dreaming of a noise function that looked like \n\teroded terrain, complete with branching structure, that could be run in a single pass \n\tpixel shader. I wanted to avoid anything simulated because then you cannot easily make\n\tinfinite terrains. \n\n\tA word about the method used. I found guil's excellent \"Gavoronoise\" shader awhile back, \n\tit is has a beautiful wavy look. I noticed that the direction of the waves was a based on\n\tmouse input. So I combined it with iq's wonderful gradient noise with analytical \n\tderivatives. First I generate a heightmap with normals using FBM noise, based on the iq's \n\tgradient noise. Then I use the curl of the derivatives to choose the direction for input \n\tto guil's gavoronoise. This creates the effect of erosion running down the sides of hills.\n\tLastly, I compute the analytic derivatives of the erosion noise and add the curl of it to\n\tthe curl of the hills normals for each iteration, that way each layer of the erosion noise\n\tchanges direction based on the previous layer, creating a branching effect.\n\n\tThe noise and normals are generated in Buffer A. Image is just used to display the output.\n\n\tTo see what the heightmap looks like as a terrain comment out line 31. I have not done\n\tanything to prettify the output, it is just a heightmap with simply phong shading.\n\n\tCredit to user guil for \"Gavoronoise\" (https://www.shadertoy.com/view/llsGWl) and to iq \n\tfor \"Noise - Gradient - 2D - Deriv\" (https://www.shadertoy.com/view/XdXBRH)\n\n*/\n\n// Copyright 2025 Rune Skovbo Johansen\n// Copyright 2023 Fewes\n// Copyright 2020 Clay John\n\n// Permission is hereby granted, free of charge, to any person obtaining a copy of this software \n// and associated documentation files (the \"Software\"), to deal in the Software without\n// restriction, including without limitation the rights to use, copy, modify, merge, publish,\n// distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the\n// Software is furnished to do so, subject to the following conditions:\n\n// The above copyright notice and this permission notice shall be included in all copies or \n// substantial portions of the Software.\n\n// THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING\n// BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND\n// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,\n// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n\n/*\n==========================================================================================\n\nBuffer A generates the heightmap (X), normals (YZ) and erosion mask used for coloring (W)\n\n==========================================================================================\n*/\n\n// Produce gullies (height offset and slope/derivatives) orthogonal to the input slope.\n// Steeper slopes produce more high frequency gullies. The amplitude is always one.\n// The function is a type of noise with strong directionality, produced by blending between\n// sine wave stripes contributed by each cell in a Voronoi-like pattern.\n// The sine waves of all cells are along the same direction: Orthogonal to the slope direction,\n// meaning the wave stripes run along the slope. Both frequency and phase are relative to the\n// cell center, so that small changes in slope only produce small changes in output.\n//\n// Gullies function by Rune Skovbo Johansen, derived from erosion function by Clay John,\n// with the following changes:\n// - Stripes are parallel to the input direction rather than orthogonal to it.\n// - Derivatives have correct magnitude.\n// - Code is slightly more optimized, front-loading calculations outside the for-loops.\n// - Variable names are descriptive and comments are verbose, for easier understanding.\nvec3 Gullies(in vec2 p, vec2 slope) {\n    // Get a vector orthogonal to the slope, with a proportional magnitude. Front-load the\n    // multiplication by 2 pi, since every usage of sideDir multiplied with that anyway.\n    vec2 sideDir = slope.yx * vec2(-1.0, 1.0) * 2.0 * PI;\n\n    // Iterate over 4x4 cells, calculating a stripe pattern for each and blending between them.\n    // pInt is the integer part of the current coordinate p, pFrac is the remainder.\n    //\n    // o   o   o   o\n    //\n    // o   o   o   o\n    //       p\n    // o   i   o   o\n    //\n    // o   o   o   o\n    //\n    // p: current coordinate    i: integer part of p    o: grid points for 4x4 cells\n    //\n    vec2 pInt = floor(p);\n    vec2 pFrac = fract(p);\n    vec3 heightAndSlope = vec3(0.0);\n    float weightSum = 0.0;\n    for (int i = -1; i <= 2; i++) {\n        for (int j = -1; j <= 2; j++) {\n            vec2 gridOffset = vec2(i, j);\n\n            // Calculate a cell point by starting off with a point in an integer grid.\n            vec2 gridPoint = pInt + gridOffset;\n\n            // Calculate a random offset for the cell point between -0.5 and 0.5 on each axis.\n            vec2 randomOffset = hash(gridPoint) * 0.5;\n\n            // The final cell point (we don't store it) is the gridPoint plus the randomOffset.\n            // Calculate a vector representing the input point relative to this cell point:\n            // p - (gridPoint + randomOffset)\n            // = (pFrac + pInt) - ((pInt + gridOffset) + randomOffset)\n            // = pFrac + pInt - pInt - gridOffset - randomOffset\n            // = pFrac - gridOffset - randomOffset\n            vec2 vectorFromCellPoint = pFrac - gridOffset - randomOffset;\n\n            // Bell-shaped weight function which is 1 at dist 0 and 0 at dist 1.5.\n            // Due to the random offsets of up to 0.5, the closest a cell point not in the 4x4\n            // grid can be to the current point is 1.5 units away.\n            // The subtraction of 0.01111 is to make the function actually 0 at distance 1.5,\n            // which avoids some (very subltle) grid line artefacts.\n            float sqrDist = dot(vectorFromCellPoint, vectorFromCellPoint);\n            float weight = max(0.0, exp(-sqrDist * 2.0) - 0.01111);\n\n            // Keep track of total sum of weights.\n            weightSum += weight;\n\n            // The waveInput is a gradient which increases in value along sideDir (sideways\n            // along the terrain slope). Its rate of change is the slope times 2 pi, due to the\n            // 2 pi multiplier pre-applied to sideDir.\n            float waveInput = dot(vectorFromCellPoint, sideDir);\n\n            // Add a wave along sideDir. The longer sideDir is, the higher frequency the wave.\n            // This means we get more high-frequency creases on steeper slopes.\n            // Note that the fact we use cos() for the height (and not sin()) has a significant\n            // effect on mountain peaks. Since the slope and hence the frequency is zero there,\n            // cos() ensures this evaluates to the maximum value in the wave, meaning peaks\n            // \"get no erosion\".\n            heightAndSlope += vec3(\n                cos(waveInput), // Amplitude of the wave\n                -sin(waveInput) * sideDir // Analytical derivative of the wave\n                // Correct derivatives would also involve applying the chain rule here,\n                // but as it seems to look worse, it's disabled here:\n                //+ cos(waveInput) * 4.0 * vectorFromCellPoint \n            ) * weight;\n        }\n    }\n    return heightAndSlope / weightSum;\n}\n\n// Apply an erosion filter inspired by Fractal Brownian Motion type noise.\n// Over several iterations, gullies are added as sine wave stripes that run parallel to the\n// terrain slope. The gullies modify the slope, causing the next iteration of gullies to branch\n// out at an angle to the previous ones.\nvec3 Erosion(\n    in vec2 p, vec3 heightAndSlope, float scale, float strength, float slopePower,\n    float cellScale, int octaves, float gain, float lacunarity\n) {\n    vec3 inputHeightAndSlope = heightAndSlope;\n    float freq = 1.0 / (scale * cellScale);\n    strength *= scale;\n    for (int i = 0; i < octaves; i++) {\n        // Adjust the slope given to the Gullies function, without influencing the final slope.\n        // The calculation is equivalent to raising the length of the slope to slopePower.\n        float sqrLen = dot(heightAndSlope.yz, heightAndSlope.yz);\n        vec2 inputSlope = heightAndSlope.yz * pow(sqrLen, 0.5 * (slopePower - 1.0));\n\n        // Calculate and add gullies to the height and slope.\n        heightAndSlope += Gullies(p * freq, inputSlope * cellScale)\n            * strength * vec3(1, freq, freq);\n\n        // Prepare the next octave.\n        strength *= gain;\n        freq *= lacunarity;\n    }\n    return heightAndSlope - inputHeightAndSlope;\n}\n\nvec3 FractalNoise(vec2 p, float freq, int octaves, float lacunarity, float gain) {\n    vec3 n = vec3(0.0);\n    float nf = freq;\n    float na = 1.0;\n    for (int i = 0; i < octaves; i++) {\n        n += noised(p * nf) * na * vec3(1.0, nf, nf);\n        na *= gain;\n        nf *= lacunarity;\n    }\n    return n;\n}\n\n// Use the geometric series to calculate the extents of layered noise where the first layer has\n// magnitude 1 and each successive layer is multiplied with gain.\nfloat MagnitudeSum(int octaves, float gain) {\n    return (1.0 - pow(gain, float(octaves))) / (1.0 - gain);\n}\n\nvec2 Heightmap(vec2 p) {\n    // FBM terrain\n    vec3 n = FractalNoise(p, HEIGHT_TILES, HEIGHT_OCTAVES, HEIGHT_LACUNARITY, HEIGHT_GAIN)\n\t\t* HEIGHT_AMP;\n    \n    // [-1, 1] -> [0, 1]\n    n = n * 0.5 + vec3(0.5, 0, 0);\n\n    float strength = EROSION_STRENGTH;\n\n    // Smooth valleys\n    //strength *= smoothstep(0.0, 1.0, n.x);\n\n    strength *= smoothstep(WATER_HEIGHT - 0.1, WATER_HEIGHT + 0.1, n.x);\n    \n    int octaves = EROSION_OCTAVES;\n    \n#ifdef COMPARISON_SLIDER\n    if (iMouse.z > 0.5 && (iMouse.x / iResolution.x - 0.5) * 1.5 < (0.5 - p.y) || iMouse.z < 0.5 && 1.0 - p.y > (-cos(iTime) * 1.0 + 0.5)) {\n        octaves = 0;\n    }\n#endif\n\n    // Store erosion in h:\n    vec3 h = Erosion(p, n, EROSION_SCALE, strength,\n        EROSION_SLOPE_POWER, EROSION_CELL_SCALE,\n        octaves, EROSION_GAIN, EROSION_LACUNARITY);\n    \n    // Calculate the offset which satisfies the EROSION_HEIGHT_OFFSET parameter.\n    float erosionMagnitude = EROSION_SCALE * strength\n        * MagnitudeSum(octaves, EROSION_GAIN);\n    float offset = erosionMagnitude * EROSION_HEIGHT_OFFSET;\n\n    return vec2(n.x + h.x + offset, h.x / erosionMagnitude);\n}\n\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    if (fragCoord.x >= BUFFER_SIZE.x || fragCoord.y >= BUFFER_SIZE.y) {\n        return;\n    }\n\n    vec2 uv = fragCoord / BUFFER_SIZE;\n    uv.x += TIME_SCROLL_OFFSET;\n    \n    vec2 h = Heightmap(uv);\n    \n    // Calculate an accurate normal from neighbouring points\n    vec2 uv1 = uv + vec2(1.0, 0.0) / 512.0;\n    vec2 uv2 = uv + vec2(0.0, 1.0) / 512.0;\n    vec2 h1 = Heightmap(uv1);\n    vec2 h2 = Heightmap(uv2);\n    vec3 v1 = vec3(uv1 - uv, (h1.x - h.x));\n    vec3 v2 = vec3(uv2 - uv, (h2.x - h.x));\n    vec3 normal = normalize(cross(v1, v2)).xzy;\n    \n    fragColor = vec4(h.x, normal.xz, h.y);\n}",
+      "dependencies": [],
+      "channels": [
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        }
+      ],
+      "resolution": null,
+      "format": "rgba32f",
+      "isCommon": false
+    },
+    {
+      "id": "b",
+      "name": "B",
+      "code": "/*\n==========================================================================================\n\n// Supplemental noise texture used to add diffuse/normal detail\n\n==========================================================================================\n*/\n\nvoid mainImage( out vec4 fragColor, in vec2 fragCoord )\n{\n    if (fragCoord.x >= BUFFER_SIZE.x || fragCoord.y >= BUFFER_SIZE.y)\n    {\n        return;\n    }\n\n    vec2 uv = fragCoord / BUFFER_SIZE;\n    uv.x += TIME_SCROLL_OFFSET;\n    \n    vec3 color = vec3(0.0);\n    \n    float a = 0.5;\n    float f = 2.0;\n    for (int i = 0; i < 8; i++)\n    {\n        color += noised(uv * f) * a;\n        a *= 0.95;\n        f *= 2.0;\n    }\n\n    fragColor = vec4(color, 1.0);\n}",
+      "dependencies": [
+        "a"
+      ],
+      "channels": [
+        {
+          "type": "buffer",
+          "id": "a",
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "buffer",
+          "id": "b",
+          "previous": true,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        }
+      ],
+      "resolution": null,
+      "format": "rgba32f",
+      "isCommon": false
+    }
+  ],
+  "textures": [],
+  "cubemaps": [],
+  "layout": {
+    "splitRatio": 0.5,
+    "aspectRatio": "16:9",
+    "renderScale": 1
+  }
+}

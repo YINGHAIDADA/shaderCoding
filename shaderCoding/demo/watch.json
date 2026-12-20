@@ -1,0 +1,236 @@
+{
+  "version": "1.4",
+  "buffers": [
+    {
+      "id": "main",
+      "name": "Main",
+      "code": "#define scene iChannel0\nconst float scale=1.;\n\nvec4 resolveFrame(vec2 uv) {\n    vec2 texel=1./vec2(textureSize(scene,0));\n    vec4 center=textureLod(scene,uv,0.);\n    vec3 col=center.rgb;\n    float radius=abs(center.a-.5)/.047;\n    vec3 sum=col*col;\n    float weight=1.;\n    if(radius>.57) {\n        float phi=2.4;\n        for(int i=0;i<24;i++) {\n            float r=sqrt((float(i)+.5)/24.);\n            vec2 dp=vec2(cos(phi),sin(phi))*r*radius*texel;\n            vec4 q=textureLod(scene,uv+dp,max(0.,log2(radius*.31)));\n            float neighbor=abs(q.a-.5)/.047;\n            float w=smoothstep(r*radius-1.6,r*radius+.2,neighbor);\n            if(q.a>center.a) w=max(w,.56);\n            sum+=q.rgb*q.rgb*w;\n            weight+=w;\n            phi+=2.399963;\n        }\n        col=mix(col,sqrt(sum/weight),smoothstep(.57,1.35,radius));\n    } else if(scale>1.3) {\n        col=mix(col,textureLod(scene,uv,log2(scale)).rgb,.85);\n    }\n    vec3 halo=textureLod(scene,uv,3.8).rgb*.60+textureLod(scene,uv,5.6).rgb*.40;\n    col+=.115*max(halo-.46,0.)+.028*halo*halo;\n    return vec4(col,1.);\n}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    fragColor=resolveFrame(fragCoord/iResolution.xy);\n}\n",
+      "dependencies": [
+        "b"
+      ],
+      "channels": [
+        {
+          "type": "buffer",
+          "id": "b",
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        }
+      ],
+      "resolution": null,
+      "format": "rgba8",
+      "isCommon": false
+    },
+    {
+      "id": "common",
+      "name": "common",
+      "code": "// 公共函数写在这里，会自动注入到所有 Buffer（含 main）中。\n// 版本声明写在具体 Buffer 顶部，这里的版本行会被去掉。\n#ifndef WATCH_QUALITY\n#define WATCH_QUALITY 2\n#endif\n\nconst float PI = 3.141592654, TAU = 6.283185307;\nconst vec2 third = vec2(5.80, 2.20);\nconst vec2 barrel = vec2(-7.95, 2.45);\nconst vec2 winding = vec2(-8.40, -5.03649);\nconst vec2 balance = vec2(0.0, -8.25);\nconst vec2 escape = vec2(5.18, -2.426108);\nconst vec2 lever = vec2(5.32, -5.83);\nconst vec2 zero = vec2(0);\nconst int GOLD=1, STEEL=2, BLUE=3, DARK=4, BRASS=5, RUBY=6, RED=7,\n          STRAP=8, BURNISHED=9, PEARL=10, BLUED=11, STRIPE=12, SPRING=13;\nconst int RING=0, WHEEL=1, ANCHOR=2, COIL=3, SCREW=4, AXLE=5, JEWEL=6,\n          HAND=7, SCALE=8, INDEX=9, PLATE=10, COCK=11, LUGS=12, BELT=13,\n          FLY=14, CROWN=15, RATCHET=16, SIDE=17, FRAME=18, DIAL=19;\nconst int PARTS = 65;\n\nfloat sat(float x) { return clamp(x,0.,1.); }\nfloat sq(float x) { return x*x; }\nfloat hashes(vec2 p) {\n    vec3 p3=fract(p.xyx*vec3(.1031,.1030,.0973));\n    p3+=dot(p3,p3.yzx+33.33);\n    return fract((p3.x+p3.y)*p3.z);\n}\nfloat noise2(vec2 p) {\n    vec2 i=floor(p), f=fract(p);\n    f=f*f*(3.-2.*f);\n    return mix(mix(hashes(i),hashes(i+vec2(1,0)),f.x),\n               mix(hashes(i+vec2(0,1)),hashes(i+1.),f.x),f.y);\n}\nmat2 rot(float a) { float c=cos(a), s=sin(a); return mat2(c,s,-s,c); }\nvec2 unit(float a) { return vec2(cos(a),sin(a)); }\nfloat azimuth(vec2 p) { return atan(p.y,p.x+1e-8); }\nfloat box(vec2 p,vec2 h) {\n    vec2 d=abs(p)-h;\n    return min(max(d.x,d.y),0.)+length(max(d,0.));\n}\nfloat stick(vec2 p, vec2 a, vec2 b, float w) {\n    vec2 v=b-a;\n    return length(p-a-v*sat(dot(p-a,v)/dot(v,v)))-w;\n}\nfloat arc(float r,float inner,float outer) { return max(inner-r,r-outer); }\nvec2 sector(vec2 p,float n) {\n    float a=TAU/n;\n    return rot(-a*floor(azimuth(p)/a+.5))*p;\n}\nfloat sm(float a,float b,float k) {\n    float h=max(k-abs(a-b),0.);\n    return min(a,b)-.25*h*h/k;\n}\n\nfloat seconds, minutes, hours, thirdAngle, escapeAngle, balanceAngle, leverAngle;\nfloat openCase, openGlass, openTrain, openHands, split, zCase, zBed, zDial, zTop;\nfloat pixel, phase, closeUp, lift;\nfloat windowed(float t,vec4 w) {\n    return smoothstep(w.x,w.y,t)*(1.-smoothstep(w.z,w.w,t));\n}\n\nfloat mesh(float a,float n,float m,vec2 delta) {\n    float phi=azimuth(delta);\n    return phi+PI+((phi-a)*n-PI)/m;\n}\nvoid wind(float time) {\n    float beat = (time+36.25)*8.;\n    float clicks = floor(beat)+smoothstep(.22,.62,fract(beat));\n    seconds = -TAU*clicks/480.;\n    minutes = -TAU*(9./60.+clicks/28800.);\n    hours = -TAU*(10./12.+9./720.+clicks/345600.);\n    escapeAngle = mesh(seconds,72.,6.,escape);\n    thirdAngle = mesh(seconds,8.,64.,third);\n    balanceAngle = 3.95*sin(PI*(beat-.42));\n    leverAngle = .145*clamp(3.2*sin(PI*(beat-.42)),-1.,1.);\n    float t=mod(time,36.);\n    phase=t;\n    openCase=windowed(t,vec4(5.,13.,25.,33.));\n    openGlass=windowed(t,vec4(4.,11.,26.,33.));\n    openTrain=windowed(t,vec4(7.,15.,23.,31.));\n    openHands=windowed(t,vec4(5.5,13.5,24.5,32.));\n    closeUp=windowed(t,vec4(16.,21.,22.,27.));\n#ifdef WATCH_VIEWER\n    if(uExplode>=0.) {\n        openCase=openGlass=openTrain=openHands=uExplode;\n        closeUp=0.;\n    }\n#endif\n    split=2.58*openTrain;\n    zCase=-16.6*openCase;\n    zBed=-9.5*openTrain;\n    lift=smoothstep(.04,.89,closeUp);\n    zDial=12.*openHands+32.*lift;\n    zTop=24.8*openGlass+32.*lift;\n}\n\nstruct Part {\n    vec2 c;\n    float z,h,r,b,a;\n    int k,m;\n    vec2 v;\n};\nPart makePart(vec2 c,float z,float h,float r,float b,float a,int k,int m,float x,float y) {\n    return Part(c,z,h,r,b,a,k,m,vec2(x,y));\n}\nPart rim(float z,float h,float r,float inner,float b,int m) {\n    return makePart(zero,z,h,r,b,0.,RING,m,inner,0.);\n}\nPart wheel(vec2 p,float z,float r,float n,float a,float spokes,int m) {\n    return makePart(p,z,.36,r,.052,a,WHEEL,m,n,spokes);\n}\nPart pivot(vec2 p,float z,float r,int k,float a) {\n    return makePart(p,z,.34,r,.075*r,a,k,STEEL,0.,0.);\n}\nPart part(int i) {\n    float zb=6.35*openTrain+25.*lift;\n    float s=openHands;\n    if(i<13) {\n        if(i==0) return pivot(zero,4.22+32.*lift+17.6*s,1.03,AXLE,0.);\n        if(i==1) return makePart(zero,3.98+32.*lift+16.65*s,.115,16.9,.030,seconds,HAND,RED,16.85,2.);\n        if(i==2) return makePart(zero,3.68+32.*lift+14.93*s,.21,15.95,.088,minutes,HAND,GOLD,15.90,1.);\n        if(i==3) return makePart(zero,3.30+32.*lift+13.5*s,.24,10.90,.095,hours,HAND,GOLD,10.85,0.);\n        if(i==4) return makePart(zero,2.96+zDial,.32,17.,.105,0.,INDEX,GOLD,0.,0.);\n        if(i==5) return makePart(zero,2.65+zDial,.83,18.05,.14,0.,SCALE,BLUE,14.18,0.);\n        if(i==6) return rim(4.44+zTop,1.80,20.72,17.90,.59,GOLD);\n        if(i==7) return rim(3.94+zTop,1.14,20.94,20.52,.11,STEEL);\n        if(i==8) return rim(2.62+zCase,5.63,21.36,17.94,.76,GOLD);\n        if(i==9) return rim(2.82+zCase,.53,20.92,18.10,.15,DARK);\n        if(i==10) return rim(-2.87+zCase,1.61,20.76,-1.,.51,STEEL);\n        if(i==11) return makePart(zero,1.86+zCase,5.45,29.8,.74,0.,LUGS,GOLD,0.,0.);\n        return makePart(zero,.32+zCase,3.49,67.,.72,0.,BELT,STRAP,0.,0.);\n    }\n    if(i<26) {\n        float screwZ=1.94+zb+1.1*openTrain;\n        if(i==13) return pivot(third,1.92+zb,.97,JEWEL,0.);\n        if(i==14) return pivot(barrel,1.92+zb,1.01,JEWEL,0.);\n        if(i==15) return pivot(balance,1.80+zb,.93,JEWEL,0.);\n        if(i==16) return pivot(vec2(-8.65,8.48),screwZ,.77,SCREW,.65);\n        if(i==17) return pivot(vec2(8.68,8.55),screwZ,.77,SCREW,-.48);\n        if(i==18) return pivot(vec2(9.86,-7.35),screwZ,.84,SCREW,1.14);\n        if(i==19) return pivot(vec2(-10.31,-7.42),screwZ,.73,SCREW,-.82);\n        if(i==20) return pivot(vec2(-2.89,-11.85),screwZ,.63,SCREW,.35);\n        if(i==21) return pivot(vec2(-12.29,1.46),screwZ,.50,SCREW,1.86);\n        if(i==22) return pivot(vec2(12.21,1.78),screwZ,.50,SCREW,2.3);\n        if(i==23) return makePart(zero,1.68+zb,.89,15.32,.19,0.,PLATE,STRIPE,0.,0.);\n        if(i==24) return makePart(zero,1.53+zb,.50,14.85,.14,0.,COCK,STEEL,0.,0.);\n        return makePart(zero,1.65+zb,1.32,15.30,.16,0.,SIDE,STRIPE,0.,0.);\n    }\n    if(i<40) {\n        if(i==26) return makePart(balance,.91+split,.36,4.77,.079,balanceAngle,FLY,GOLD,0.,0.);\n        if(i==27) return makePart(balance,.056+split,.18,3.72,.035,0.,COIL,BLUED,0.,0.);\n        if(i==28) return makePart(lever,.46+split,.37,4.9,.071,leverAngle,ANCHOR,STEEL,0.,0.);\n        if(i==29) return wheel(escape,.42+split,2.38,20.,escapeAngle,5.,BRASS);\n        if(i==30) return pivot(escape,.68+split,.65,AXLE,0.);\n        if(i==31) return pivot(lever,.67+split,.46,SCREW,.3);\n        if(i==32) return wheel(escape,-.19,.44,6.,escapeAngle,0.,STEEL);\n        if(i==33) return wheel(zero,-.20,5.28,72.,seconds,6.,BRASS);\n        if(i==34) return wheel(zero,-.81-split,.68925,8.,seconds,0.,STEEL);\n        if(i==35) return wheel(third,-.81-split,5.51403,64.,thirdAngle,5.,BRASS);\n        if(i==36) return wheel(third,-1.42-2.*split,.72980,10.,mesh(minutes,75.,10.,third),0.,STEEL);\n        if(i==37) return wheel(zero,-1.42-2.*split,5.47349,75.,minutes,5.,STEEL);\n        if(i==38) return wheel(zero,-2.03-3.*split,1.664,18.,minutes,0.,BRASS);\n        return wheel(barrel,-2.03-3.*split,6.656,72.,mesh(minutes,18.,72.,barrel),7.,BRASS);\n    }\n    float ratchet=mesh(minutes,18.,72.,barrel);\n    if(i==40) return makePart(barrel,.24+split,.38,5.,.075,ratchet,RATCHET,STEEL,60.,0.);\n    if(i==41) return wheel(winding,.24+split,2.50,30.,mesh(ratchet,60.,30.,winding-barrel),5.,BRASS);\n    if(i==42) return pivot(winding,.51+split,.77,SCREW,ratchet);\n    if(i==43) return pivot(barrel+rot(ratchet)*vec2(2.87,0.),.43+split,.54,SCREW,ratchet+.18);\n    if(i==44) return pivot(barrel-rot(ratchet)*vec2(2.87,0.),.43+split,.54,SCREW,ratchet+1.3);\n    if(i==45) return makePart(zero,-.01,.92,14.75,.13,0.,FRAME,DARK,0.,0.);\n    if(i==46) return pivot(vec2(11.53,-2.99),.22,.73,JEWEL,0.);\n    if(i==47) return pivot(vec2(2.25,8.36),.23,.65,SCREW,-.82);\n    if(i==48) return pivot(vec2(-2.4,8.08),.23,.68,SCREW,.82);\n    if(i==49) return makePart(zero,-2.58+zBed,.84,17.86,.24,0.,DIAL,DARK,0.,0.);\n    if(i==50) return rim(-.41+zBed,2.35,17.88,14.64,.25,GOLD);\n    if(i==51) return rim(1.83+zDial,.45,17.80,14.09,.12,GOLD);\n    if(i==52) return rim(4.54+zTop,.91,18.14,17.69,.13,GOLD);\n    if(i==53) return rim(-4.42+zCase,.3,18.82,-1.,.12,GOLD);\n    if(i==54) return rim(3.21,3.80,.43,-1.,.08,STEEL);\n    if(i==55) return rim(.56,.74,1.26,.38,.09,GOLD);\n    if(i==56) return makePart(third,.21-split,1.68,.56,.11,thirdAngle,AXLE,STEEL,0.,0.);\n    if(i==57) return makePart(barrel,.62+split,1.,.76,.10,ratchet,AXLE,STEEL,0.,0.);\n    if(i==58) return makePart(balance,1.02+split,1.31,.53,.08,balanceAngle,AXLE,GOLD,0.,0.);\n    if(i==59) return makePart(escape,.26+split,.81+split,.22,.04,0.,RING,STEEL,-1.,0.);\n    if(i==60) return makePart(vec2(9.48,-4.40),-.66,.49,2.25,.12,0.,RING,STEEL,1.45,0.);\n    if(i==61) return makePart(vec2(9.48,-4.40),-.43,1.99,.64,.04,.65,SCREW,STEEL,0.,0.);\n    if(i==62) return rim(2.14,1.09,.61,.41,.06,BRASS);\n    if(i==63) return makePart(barrel,-.25+split,2.1,.42,.04,0.,RING,GOLD,-1.,0.);\n    return makePart(lever,.46+split,.77,.31,.06,0.,RING,BRASS,-1.,0.);\n}\n\nvec4 packPart(ivec2 cell) {\n    if(cell.x>=PARTS || cell.y>=3) return vec4(0.);\n    wind(iTime);\n    Part o=part(cell.x);\n    if(cell.y==0) return vec4(o.c,o.z,o.h);\n    if(cell.y==1) return vec4(o.r,o.b,o.a,0.);\n    return vec4(float(o.k),float(o.m),o.v);\n}\n",
+      "dependencies": [],
+      "channels": [
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        }
+      ],
+      "resolution": null,
+      "format": "rgba8",
+      "isCommon": true
+    },
+    {
+      "id": "a",
+      "name": "A",
+      "code": "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    fragColor=packPart(ivec2(fragCoord));\n}\n",
+      "dependencies": [],
+      "channels": [
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        }
+      ],
+      "resolution": null,
+      "format": "rgba32f",
+      "isCommon": false
+    },
+    {
+      "id": "b",
+      "name": "B",
+      "code": "#define WATCH_CACHE\n#ifdef WATCH_CACHE\n#ifdef WATCH_VIEWER\nuniform highp sampler2D uParts;\n#else\n#define uParts iChannel0\n#endif\nPart readPart(int i) {\n    vec4 a=texelFetch(uParts,ivec2(i,0),0);\n    vec4 b=texelFetch(uParts,ivec2(i,1),0);\n    vec4 c=texelFetch(uParts,ivec2(i,2),0);\n    return Part(a.xy,a.z,a.w,b.x,b.y,b.z,int(c.x),int(c.y),c.zw);\n}\n\nint partCount() { return min(PARTS,textureSize(uParts,0).x); }\n#else\n#define readPart part\nint partCount() { return PARTS; }\n#endif\n\nfloat crownProfile(Part o,vec2 p) {\n    float u=fract(azimuth(p)*32./TAU+.5)-.5;\n    return length(p)-o.r+.23*smoothstep(.22,.49,abs(u));\n}\n\nfloat profile(Part o,vec2 p) {\n    float r=length(p);\n    if(o.k==RING || o.k==SCALE) return arc(r,o.v.x,o.r);\n    if(o.k==WHEEL || o.k==RATCHET) {\n        float n=o.v.x, modl=2.*o.r/n;\n        float d=r-o.r;\n        if(d>1.18*modl) return d-.88*modl;\n        if(d>-1.13*modl) {\n            float u=(fract(azimuth(p)*n/TAU+.5)-.5)*PI;\n            float flank=abs(u)-.717+.38*d/modl;\n            if(n==20.) flank=abs(u-.55*d/modl)-.46+.38*d/modl;\n            return min(d+modl*1.12,max(d-modl*.88,flank*modl*.87));\n        }\n        if(o.v.y<1.) return d+modl*1.12;\n        float web=arc(r,.245*o.r,o.r-1.10*modl-.10*o.r);\n        vec2 q=sector(p,o.v.y);\n        float spoke=abs(q.y)-o.r*.042-.052*abs(q.x-.48*o.r);\n        return sm(-web,spoke,.068*o.r);\n    }\n    if(o.k==FLY) {\n        vec2 q=sector(p,3.);\n        float d=sm(arc(r,4.10,4.69),abs(q.y)-.19,.25);\n        vec2 tip=sector(p,12.);\n        return min(min(d,r-.87),length(tip-vec2(4.44,0))-.33);\n    }\n    if(o.k==COIL) {\n        float pitch=.388;\n        float u=r/pitch-(azimuth(p)-balanceAngle*sat((3.55-r)/2.91))/TAU;\n        return max(arc(r,.64,3.55),(abs(fract(u+.5)-.5)-.135)*pitch);\n    }\n    if(o.k==ANCHOR) {\n        float d=stick(p,vec2(-3.41,-1.47),vec2(.04,.04),.19);\n        d=min(d,stick(p,zero,vec2(1.48,.68),.22));\n        d=min(d,stick(p,zero,vec2(-1.64,.88),.22));\n        d=min(d,stick(p,vec2(-1.64,.88),vec2(-1.52,1.48),.17));\n        d=min(d,stick(p,vec2(1.48,.68),vec2(1.20,1.48),.17));\n        return min(d,length(p)-.48);\n    }\n    if(o.k==HAND) {\n        float y=p.y, x=abs(p.x), h=o.v.x;\n        if(o.v.y>1.5) {\n            float d=box(p-vec2(0,6.20),vec2(.077,10.64));\n            d=max(d,.48-length(p+vec2(0,3.45)));\n            d=min(d,arc(length(p+vec2(0,3.45)),.44,.68));\n            return min(d,r-.80);\n        }\n        float w=mix(.73,.55,o.v.y);\n        float d=max(x-min(w-.019*(y-3.),(h-y)*.34),-y);\n        d=min(d,r-1.15+.09*o.v.y);\n        float hole=box(p-vec2(0.,2.85),vec2(w*.45,1.22));\n        return max(d,-hole);\n    }\n    if(o.k==INDEX) {\n        if(r<13.8) return 14.20-r;\n        vec2 q=sector(p,12.);\n        if(abs(sector(p,4.).y)<2.3) q.y=abs(q.y)-.52;\n        return box(q-vec2(15.47,0.),vec2(1.18,.341))-.04;\n    }\n    if(o.k==PLATE) {\n        float arch=length(p+vec2(0.,5.10));\n        float d=max(14.20-arch,3.5-p.y);\n        d=sm(d,stick(p,vec2(-10.2,9.12),barrel,1.18),1.2);\n        d=sm(d,stick(p,vec2(10.24,8.64),third,1.26),1.2);\n        d=sm(d,stick(p,vec2(-13.38,.95),barrel,.82),.9);\n        d=sm(d,stick(p,vec2(13.71,1.51),third,.82),.9);\n        d=min(d,min(length(p-third),length(p-barrel))-1.51);\n        d=sm(d,13.16-r,1.04);\n        return max(r-o.r,max(d,-p.y-.1));\n    }\n    if(o.k==COCK) {\n        float d=stick(p,balance,vec2(-3.63,-12.56),.78);\n        return min(d,min(length(p-balance)-1.21,length(p+vec2(2.89,11.85))-.95));\n    }\n    if(o.k==SIDE) {\n        vec2 q=abs(p);\n        float d=sm(13.06-r,length(q-vec2(10.1,7.53))-1.72,.96);\n        return max(max(d,p.y+.13),r-o.r);\n    }\n    if(o.k==LUGS) {\n        vec2 q=abs(p);\n        float outer=14.44-.28*(q.y-16.);\n        float d=max(q.x-outer+.089*sq(max(0.,q.y-22.)),9.78-q.x);\n        return max(max(d,abs(q.y-19.85)-5.20),20.50-r);\n    }\n    if(o.k==FRAME) {\n        float holes=min(length(p-third)-5.79,length(p-barrel)-5.42);\n        holes=min(holes,length(p-vec2(9.48,-4.40))-2.31);\n        holes=min(holes,length(p-vec2(11.45,-1.56))-.55);\n        holes=min(holes,min(length(p-escape)-2.87,r-5.73));\n        holes=min(holes,min(length(p-balance)-5.10,length(p-winding)-2.83));\n        return max(-holes,r-o.r);\n    }\n    if(o.k==CROWN) return crownProfile(o,p);\n    return r-o.r;\n}\n\nstruct Hit {\n    float t;\n    vec3 n;\n    vec2 p;\n    float edge,side;\n    Part o;\n};\nfloat bound(Part o) {\n    if(o.k==WHEEL || o.k==RATCHET) return o.r*(1.+1.8/o.v.x);\n    return o.r;\n}\n\nbool clipPart(Part o,vec3 ro,vec3 rd,float limit,\n              out float t,out float end,out vec2 p,out float speed2) {\n    vec2 tz=(vec2(o.z,o.z-o.h)-ro.z)/rd.z;\n    t=max(.001,min(tz.x,tz.y)); end=min(limit,max(tz.x,tz.y));\n    if(end<=t) return false;\n    p=ro.xy-o.c+rd.xy*t;\n    float rr=bound(o);\n    speed2=max(dot(rd.xy,rd.xy),.0000001);\n    float c=dot(p,p)-rr*rr;\n    if(c>0.) {\n        float b=dot(p,rd.xy);\n        float disc=b*b-c*speed2;\n        if(b>=0. || disc<0.) return false;\n        t+=(-b-sqrt(disc))/speed2;\n        if(t>=end) return false;\n        p=ro.xy-o.c+rd.xy*t;\n    }\n    return true;\n}\n\nvoid sleeve(Part o,vec3 ro,vec3 rd,inout Hit hit) {\n    float t,end,speed2;\n    vec2 p;\n    if(!clipPart(o,ro,rd,hit.t,t,end,p,speed2)) return;\n    float d=length(p)-o.r;\n    hit=Hit(t,vec3(0,0,-sign(rd.z)),p,sat(1.+d/o.b),0.,o);\n}\nvoid intersectPart(Part o,vec3 ro,vec3 rd,bool stem,inout Hit hit) {\n    float t,end,speed2;\n    vec2 p;\n    if(!clipPart(o,ro,rd,hit.t,t,end,p,speed2)) return;\n    if(o.k==RING || o.k==SCALE) {\n        if(o.v.x>0. && dot(p,p)<sq(o.v.x) && length(p+rd.xy*(end-t))<o.v.x) return;\n    }\n    mat2 local=rot(-o.a);\n    p=local*p;\n    vec2 v=local*rd.xy;\n\n    float speed=sqrt(speed2);\n    float inv=1./speed;\n    int last=int(clamp(ceil((end-t)*speed*1000.)+1.,1.,20.));\n    for(int j=0;j<=last;j++) {\n        float d=stem ? crownProfile(o,p) : profile(o,p);\n        if((j==0 ? d<=.0018 : d<.002) || j==last) {\n            if(d<=.012) {\n                float side=j==0 ? 0. : 1.;\n                hit=Hit(t,vec3(0,0,-sign(rd.z)),p,sat(1.+d/o.b),side,o);\n            }\n            return;\n        }\n        float dt=max(.001,d*.94)*inv;\n        t+=dt;\n        if(t>=end) return;\n        p+=v*dt;\n    }\n}\n\nvec3 surfaceNormal(Hit hit,vec3 rd) {\n    if(hit.edge<=0. && hit.side<.5) return hit.n;\n    Part o=hit.o;\n    vec2 p=hit.p;\n    vec2 g;\n    if(o.k==RING || o.k==SCALE) {\n        g=(2.*length(p)<o.r+o.v.x) ? -p : p;\n    } else {\n        g=vec2(0.);\n        for(int j=0;j<4;j++) {\n            vec2 axis=j<2 ? vec2(1,0) : vec2(0,1);\n            if(j==1 || j==3) axis=-axis;\n            g+=axis*profile(o,p+.003*axis);\n        }\n        g=rot(o.a)*g;\n    }\n    g=normalize(g+1e-10);\n    float a=hit.side>.5 ? PI*.5 : 1.35*pow(hit.edge,.63);\n    vec3 n=vec3(g*sin(a),hit.n.z*cos(a));\n    return hit.side>.5 && dot(n,rd)>0. ? -n : n;\n}\n\nvoid leather(vec3 ro,vec3 rd,inout Hit hit) {\n    Part o=readPart(12);\n    for(int k=0;k<2;k++) {\n        float signY=k==0 ? 1. : -1.;\n        vec3 p=vec3(ro.x,signY*ro.y-17.,ro.z-zCase+34.0);\n        vec3 d=vec3(rd.x,signY*rd.y,rd.z);\n        float b=dot(p.yz,d.yz), c=dot(p.yz,p.yz), a=dot(d.yz,d.yz);\n        for(int j=0;j<4;j++) {\n            float radius=j==0 ? 34.8 : 31.7;\n            float disc=b*b-a*(c-radius*radius);\n            if(j<2 && disc<0.) continue;\n            float t=j<2 ? (-b+(j==0 ? -1. : 1.)*sqrt(max(disc,0.)))/a :\n                         ((j==2 ? -9.76 : 9.76)-p.x)/(d.x+1e-8);\n            if(t<0. || t>=hit.t) continue;\n            vec3 q=p+d*t;\n            if(q.y<4.2 || q.z< -17. || abs(q.x)>9.761) continue;\n            float r=length(q.yz);\n            if(j>=2 && (r>34.80 || r<31.70)) continue;\n            vec2 uv=vec2(q.x,signY*(17.+34.8*atan(q.y,q.z)));\n            float bevel=smoothstep(8.97,9.76,abs(q.x));\n            vec3 n=vec3(bevel*sign(q.x),signY*q.y/r,q.z/r);\n            if(j>1) n=vec3(sign(q.x),0.,0.);\n            hit=Hit(t,normalize(n),uv,bevel,step(1.5,float(j)),o);\n        }\n    }\n}\n\nHit trace(vec3 ro,vec3 rd) {\n    Hit hit;\n    hit.t=1e4;\n    int count=partCount();\n    for(int i=0;i<count;i++) {\n        if(i==12) continue;\n        Part o=readPart(i);\n        intersectPart(o,ro,rd,false,hit);\n    }\n    if(hit.t<1e4) hit.n=surfaceNormal(hit,rd);\n    leather(ro,rd,hit);\n    float old=hit.t;\n    vec3 origin=ro.yzx-vec3(0.,zCase-.18,openCase*4.);\n    vec3 dir=rd.yzx;\n    dir.z=abs(dir.z)<1e-6 ? 1e-6 : dir.z;\n    if(abs(origin.x)<4.+abs(dir.x)*old) {\n        if(openCase>.001) sleeve(makePart(zero,19.5,3.8,.63,.1,0.,RING,STEEL,-1.,0.),origin,dir,hit);\n        sleeve(makePart(zero,23.1,3.8,2.38,.31,0.,RING,GOLD,-1.,0.),origin,dir,hit);\n        intersectPart(makePart(zero,25.61,2.97,3.30,.42,0.,CROWN,GOLD,0.,0.),origin,dir,true,hit);\n        sleeve(makePart(zero,25.94,.48,2.84,.22,0.,RING,GOLD,-1.,0.),origin,dir,hit);\n        sleeve(makePart(zero,26.24,.45,1.75,.53,0.,RING,BLUED,-1.,0.),origin,dir,hit);\n        if(hit.t<old) hit.n=surfaceNormal(hit,dir).zxy;\n    }\n    return hit;\n}\n\nfloat panel(float x,float w,float blur) { return 1.-smoothstep(w,w+blur,abs(x)); }\nvec3 studio(vec3 d,float blur) {\n    vec3 ivory=vec3(1.,.876,.719), ice=vec3(.69,.84,1.);\n    vec3 light=mix(vec3(.032,.024,.021),vec3(.089,.107,.147),smoothstep(-.1,.95,d.z));\n    float l=d.x+.28*d.y;\n    float t=d.y-.26*d.x;\n    light+=ice*.84*panel(l-.127,.073,.067+blur)*smoothstep(.29,.80,d.z);\n    light+=ice*panel(l+.60,.17,.07+blur)*smoothstep(-.43,.30,d.z)*2.85;\n    light+=ivory*panel(l-.69,.074,.042+blur)*smoothstep(-.25,.25,d.z)*2.35;\n    light+=ivory*panel(t-.737,.066,.059+blur)*smoothstep(-.35,.72,d.z)*1.95;\n    light+=ice*panel(t+.54,.11,.08+blur)*smoothstep(-.64,.35,d.z)*1.58;\n    light+=ivory*panel(d.z+.04,.032,.014+blur)*3.2;\n    light+=ice*panel(d.x-.25,.017,.031+blur)*sat(-d.y+.04)*3.2;\n    light+=ivory*pow(sat(dot(d,normalize(vec3(-.69,.55,.3)))),45.)*5.7;\n    light+=ice*pow(sat(dot(d,normalize(vec3(.36,-.24,-.91)))),14.)*1.35;\n    return light;\n}\n\nvec3 conductor(int m) {\n    if(m==GOLD) return vec3(.94,.414,.157);\n    if(m==BRASS) return vec3(.90,.506,.122);\n    if(m==DARK) return vec3(.064,.085,.109);\n    if(m==BLUE) return vec3(.021,.069,.129);\n    if(m==BLUED) return vec3(.038,.133,.30);\n    if(m==RUBY) return vec3(.58,.006,.064);\n    if(m==RED) return vec3(.94,.052,.017);\n    if(m==STRAP) return vec3(.011,.013,.018);\n    if(m==PEARL) return vec3(.82,.89,.73);\n    if(m==BURNISHED) return vec3(.022,.018,.02);\n    return vec3(.76,.814,.87);\n}\nfloat line(float d,float w) { return 1.-smoothstep(w,w+pixel*.82,abs(d)); }\nfloat band(float r,float ri,float ra) {\n    return smoothstep(ri-pixel*.4,ri+pixel*.4,r)*(1.-smoothstep(ra-pixel*.4,ra+pixel*.4,r));\n}\n\nvec3 lightTransport(vec3 pos,Hit hit,vec3 refl,out vec3 reflected) {\n    if(hit.o.m==STRAP) {\n        reflected=vec3(-1.);\n        return vec3(.55,.95,46.);\n    }\n    float shadow=1., ao=0.;\n    vec2 light=vec2(-.61,.51);\n    Hit mirror;\n    mirror.t=46.;\n    vec3 ro=pos+.012*hit.n;\n    refl.z=abs(refl.z)<.00001 ? .00001 : refl.z;\n    int count=partCount();\n    for(int i=0;i<count;i++) {\n        if(i==12) continue;\n        Part o=readPart(i);\n        float z=o.z-pos.z;\n        if(z>.01 && z<19.) {\n            float mid=max(.0,z-o.h*.5);\n            vec2 q=pos.xy-o.c;\n            vec2 s=q+light*mid;\n            float limit=bound(o);\n            float penumbra=.09+.33*mid;\n            float gap=max(.03,z-o.h);\n            // Share the profile evaluation for shadow (0) and contact occlusion (1).\n            int first=length(s)-limit<penumbra ? 0 : 1;\n            int end=gap<6. && length(q)<limit+.68 ? 2 : 1;\n            for(int j=first;j<end;j++) {\n                float d=profile(o,rot(-o.a)*(j==0?s:q));\n                if(j==0) {\n                    float sh=smoothstep(-penumbra,penumbra,d);\n                    shadow=min(shadow,mix(sh,1.,smoothstep(4.,15.,z)));\n                } else {\n                    ao+=sat((.67-d)/(1.08+gap))*(1.-smoothstep(.0,6.,gap))*.85;\n                }\n            }\n        }\n#if WATCH_QUALITY >= 2\n        if(abs(refl.z)<.96)\n            intersectPart(o,ro,refl,false,mirror);\n#endif\n    }\n    reflected=vec3(-1.);\n    if(mirror.t<46.) {\n        vec3 col=conductor(mirror.o.m);\n        vec3 indirect=studio(reflect(refl,surfaceNormal(mirror,refl)),.105);\n        reflected=col*(.084+indirect*.63);\n    }\n    float occ=exp(-ao*.96);\n    return vec3(shadow,occ,mirror.t);\n}\n\nfloat hallmark(vec2 q) {\n    vec2 p=q-vec2(.0,11.06);\n    float i=floor(p.x/1.53+.5);\n    p.x-=i*1.53;\n    vec2 b=abs(p);\n    float d=100.;\n    if(i==-2.) {\n        d=min(stick(vec2(b.x,p.y),vec2(.0,.63),vec2(.49,-.6),.072),\n              box(p+vec2(.0,.15),vec2(.32,.058)));\n    } else if(abs(i)==1.) {\n        d=abs(length(vec2(p.x,min(p.y+.17,.0)))-.415)-.073;\n        d=max(d,p.y-.6);\n    } else if(i==.0) {\n        d=box(p+vec2(.39,.0),vec2(.075,.6));\n        d=min(d,max(-p.x-.39,abs(length(vec2(max(p.x-.095,.0),p.y-.256))-.284)-.070));\n        d=min(d,stick(p,vec2(.036,-.02),vec2(.46,-.57),.078));\n    } else if(i==2.) {\n        d=min(box(vec2(b.x-.49,p.y),vec2(.072,.6)),\n              stick(vec2(b.x,p.y),vec2(.49,.53),vec2(.0,-.17),.069));\n    }\n    vec2 c=vec2(abs(q.x),q.y-12.72);\n    d=min(d,stick(c,vec2(.0,-.46),vec2(.64,.42),.074));\n    d=min(d,stick(c,vec2(.39,-.40),vec2(1.11,.42),.079));\n    d=min(d,length(c-vec2(.0,.21))-.113);\n    d=min(d,box(vec2(c.x-2.31,c.y),vec2(1.06,.029)));\n    d=min(d,box(q-vec2(.0,9.96),vec2(1.45,.025)));\n    return 1.-smoothstep(-.45*pixel,.45*pixel,d);\n}\n\nvec3 finish(Hit hit,vec3 pos,vec3 rd) {\n    Part o=hit.o;\n    vec2 p=hit.p;\n    float r=length(p), a=azimuth(p), edge=hit.edge;\n    float radius=r/o.r;\n    vec3 n=hit.n;\n    vec2 radial=p/(r+.00001);\n    vec2 axis=rot(o.a)*radial;\n    vec2 brush=vec2(-axis.y,axis.x);\n    float grainCoord=r;\n    float brushStrength=.0, polish=.025, value=1., ink=0., lume=0.;\n    int m=o.m;\n    bool face=hit.side<.5;\n    float flatness=1.-smoothstep(.0,.79,edge);\n    float teeth=abs(fract(a*60./TAU+.5)-.5);\n\n    if(o.k==SCALE) {\n        float s=sin(225.*a+sin(r*6.28)*1.55);\n        value*=.81+.095*s+.065*sin(34.*r);\n        if(r<14.42 || r>17.72) m=GOLD;\n        ink=max(line(r-14.64,.021),line(r-17.50,.023));\n        ink=max(ink,line(r-16.93,.014)*.71);\n        ink=max(ink,band(r,16.98,17.42)*line(teeth*1.81,.052));\n        float subdivision=abs(fract(300.*a+.5)-.5);\n        ink=max(ink,band(r,17.24,17.45)*line(subdivision*.36,.010)*.67);\n        ink=max(ink,band(r,15.92,16.50)*line(teeth*1.72,.044));\n        if(r>14.45 && r<17.68) {\n            n.xy+=axis*.026*sin(r*132.);\n            brushStrength=.32;\n        }\n    }\n    if(o.k==INDEX) {\n        vec2 q=sector(p,12.);\n        if(abs(sector(p,4.).y)<2.3) q.y=abs(q.y)-.52;\n        lume=line(q.y,.087)*band(q.x,14.75,16.23);\n        n.xy+=brush*sign(q.y)*.17*flatness;\n    }\n    if(o.k==HAND && m==GOLD) {\n        n.xy+=(rot(o.a)*vec2(sign(p.x)*.23,.035))*flatness;\n        lume=line(p.x,.188-.053*o.v.y)*band(p.y,4.52,o.v.x-1.6);\n    }\n    if(o.k==SCREW || o.k==AXLE || o.k==JEWEL) {\n        float f=radius;\n        m=GOLD;\n        n.xy+=axis*flatness*.48*sin(f*16.);\n        if(f>.87) m=BURNISHED;\n        else if(f>.68) m=GOLD;\n        else if(f>.62) m=BURNISHED;\n        else {\n            if(o.k==JEWEL) {\n                m=RUBY;\n                value=1.20+1.18*pow(.5+.5*cos(a-1.),3.);\n                if(f<.21) m=STEEL;\n            } else {\n                m=o.k==SCREW ? BLUED : STEEL;\n                n.xy+=axis*.15;\n                if(o.k==SCREW) {\n                    if(abs(p.y)<o.r*.087) m=BURNISHED;\n                    else if(abs(p.y)<o.r*.133) m=STEEL;\n                } else if(f<.40) m=DARK;\n            }\n        }\n    }\n    if(o.k==RATCHET || o.k==WHEEL || o.k==FLY) {\n        brushStrength=.79;\n        polish=.065;\n        if(o.k==RATCHET) {\n            brush=axis; grainCoord=a*3.;\n            float d=abs(r-3.83);\n            if(d<.17) m=GOLD;\n            if(d<.04 || abs(r-1.80)<.062) m=DARK;\n            n.xy+=axis*panel(d,.13,.06)*.37*sign(r-3.83);\n            value*=.96+.05*sin(141.*a);\n        }\n        if(o.k==WHEEL && o.v.y>0.) {\n            if(radius<.81) brush=rot(o.a+a-azimuth(sector(p,o.v.y)))*vec2(1.,0.);\n            if(abs(radius-.907)<.012) value*=.60;\n        }\n        if(o.k==FLY && length(sector(p,12.)-vec2(4.44,0.))<.192) {\n            m=STEEL; n.xy+=normalize(sector(p,12.)-vec2(4.44,0.))*.28;\n        }\n    }\n    if(o.k==ANCHOR && p.y>.93) m=RUBY;\n    if(m==STRIPE || o.k==COCK) {\n        float u=dot(p,vec2(.955,.295));\n        float wave=fract(u*.56);\n        brush=vec2(.295,-.955);\n        grainCoord=u+.034*sq(mod(p.y,.648)-.32);\n        value*=.63+.26*wave;\n        n.xy+=flatness*vec2(.955,.295)*(.102*wave-.056);\n        brushStrength=.61;\n        polish=.102;\n        if(edge>.16) { m=GOLD; brushStrength=.05; }\n    }\n    if(o.k==PLATE && abs(p.x)<4.0 && p.y>9.6 && face) {\n        float mark=hallmark(p);\n        value*=1.-mark*.988;\n    }\n    if(o.k==FRAME || o.k==DIAL) {\n        vec2 q=p*1.18;\n        q.x+=.5*mod(floor(q.y),2.);\n        q=fract(q)-.5;\n        grainCoord=length(q);\n        brush=normalize(vec2(-q.y,q.x)+.0001);\n        brushStrength=.65;\n        value*=.75+.1*sin(grainCoord*51.);\n        if(edge>.33) m=STEEL;\n    }\n    if(o.k==RING) {\n        if(o.r>17.8 && o.r<17.9 && face) {\n            vec2 q=sector(p,12.)-vec2(16.22,0.);\n            float u=length(q);\n            if(u<.71) {\n                m=u>.54 || abs(q.y+.3*q.x)<.085 ? BURNISHED : BLUED;\n                n.xy+=.32*rot(a)*q;\n            }\n            if(abs(r-15.29)<.064 || abs(r-17.09)<.055) m=DARK;\n        }\n        if(o.r>20. && m==GOLD) {\n            brushStrength=.55*flatness; polish=.054;\n            if(!face) {\n                grainCoord=pos.z; n.z+=.13*sin(pos.z*1.45);\n                if(abs(pos.z-zCase+2.10)<.090) m=DARK;\n            } else {\n                n.xy+=axis*(.064*sin(r*1.42));\n                if(abs(r-19.15)<.043 || abs(r-19.34)<.029) value*=.47;\n            }\n        }\n    }\n    if(o.k==LUGS) {\n        n.xy+=flatness*vec2(.13*sign(p.x),.24*sign(p.y));\n        grainCoord=p.x; brush=vec2(0,1.); brushStrength=.72;\n    }\n    if(o.k==BELT) {\n        vec2 q=abs(p);\n        float d=q.x;\n        float leather=noise2(p*4.)+.36*noise2(p*14.);\n        n.xy+=.08*(leather-.7)+vec2(.023*p.x,.0);\n        value=.53*(.61+leather*.76);\n        float stitch=fract(q.y*.56);\n        if(abs(d-8.30+.24*stitch)<.117 && stitch<.80 && q.y>23.) {\n            m=STEEL; value=.28;\n        }\n        if(abs(d-7.83)<.115 || abs(d-8.86)<.12) value*=.34;\n        polish=.45;\n    }\n\n    float grain=noise2(vec2(grainCoord*92.,dot(p,brush)*1.6))-.5;\n    vec2 streak=rot(.47)*p;\n    float scratch=pow(sat((noise2(streak*vec2(.75,82.))-.71)*3.5),4.);\n    float dust=smoothstep(.911,1.,noise2(pos.xy*24.));\n    n.xy+=vec2(-brush.y,brush.x)*(grain*(.019+.052*brushStrength)+scratch*.035);\n    n=normalize(n);\n    vec3 v=reflect(rd,n);\n    vec3 refl;\n    vec3 light=lightTransport(pos,hit,v,refl);\n    float shadow=light.x, ao=light.y;\n    vec3 env=studio(v,polish);\n    if(refl.x>=0.) env=mix(env,refl,.82*exp(-light.z*.013));\n    float aniso=dot(v.xy,brush);\n    float glint=pow(sat(1.-aniso*aniso),13.);\n    env=mix(env,env*.45+vec3(.076+.79*glint),brushStrength*flatness);\n    vec3 tint=conductor(m);\n    float fresnel=pow(1.-sat(dot(n,-rd)),5.);\n    float ndl=sat(dot(n,normalize(vec3(-.61,.51,1.))));\n    vec3 base=mix(tint,vec3(1.),fresnel*(m==STRAP ? .06 : .87));\n    float softbox=smoothstep(-16.,12.,pos.y-pos.x*.58);\n    float falloff=.32+.68*softbox;\n    vec3 color=base*(env*(.15+.85*shadow)+(.016+.082*shadow)*ndl);\n    color*=mix(falloff,.89,openCase*.82)+(.24+.08*shadow)*edge;\n    color*=ao*value*(1.+grain*.19+scratch*.19);\n    color=mix(color,vec3(1.,.78,.41)*(.55+.35*shadow),ink);\n    color=mix(color,vec3(1.09,1.05,.81)*(.72+.42*shadow),lume);\n    if(m==RED) color+=vec3(.50,.012,.002)*ao;\n    if(m==RUBY) color+=vec3(.22,.0,.036)*ao;\n    if(o.k==BELT) color=min(color,vec3(.064,.075,.088))*.5+vec3(.004,.006,.009)*value;\n    return color+vec3(.15,.13,.11)*dust;\n}\n\nvec3 backdrop(vec2 uv) {\n    vec2 p=uv-vec2(-.45,.32);\n    vec3 c=vec3(.004,.006,.010)+vec3(.035,.058,.080)*exp(-dot(p,p)*3.2);\n    c+=vec3(.033,.019,.012)*exp(-dot(uv-vec2(.72,-.27),uv-vec2(.72,-.27))*8.);\n    for(int j=0;j<13;j++) {\n        float id=float(j);\n        vec2 center=vec2(.53+.37*sin(id*36.+1.2),.55*cos(id*1.7+.3));\n        center.x*=mod(id,2.)<.5 ? -1. : 1.;\n        center+=vec2(.024*sin(phase*TAU/36.+id),.032*cos(phase*TAU/36.));\n        float radius=.010+.038*hashes(vec2(id,.377));\n        float r=length(uv-center);\n        vec3 hue=mix(vec3(.10,.048,.013),vec3(.04,.087,.145),step(0.,-center.x));\n        c+=hue*(.20+.12*sq(sat(r/radius)))*panel(r,radius,.038);\n    }\n    return c;\n}\n\nvec3 photograph(vec3 ro,vec3 rd,vec2 uv,out float depth) {\n    float z=4.46+zTop+5.25*openGlass;\n    const float curvature=289.;\n    vec3 center=vec3(0.,0.,z+1.24-curvature);\n    vec3 oc=ro-center;\n    float b=dot(oc,rd);\n    float disc=b*b-dot(oc,oc)+curvature*curvature;\n    float entry=-b-sqrt(max(disc,0.));\n    vec3 pt=ro+entry*rd;\n    vec3 glint=vec3(0.);\n    float trans=1., travel=0.;\n    if(entry>0. && disc>0. && length(pt.xy)<17.87) {\n        vec3 n=normalize(pt-center);\n        vec3 internal=refract(rd,n,1./1.76);\n        float projection=-dot(pt-center,internal);\n        const float thickness=.92;\n        float path=projection-sqrt(projection*projection-thickness*(2.*curvature-thickness));\n        vec3 exitPt=pt+internal*path;\n        vec3 spec=reflect(rd,n);\n        float fr=.014+.51*pow(1.-sat(dot(-rd,n)),5.);\n        float rim=smoothstep(17.50,17.87,length(pt.xy));\n        glint=studio(spec,.022)*fr*vec3(.57,.74,.98);\n        glint+=rim*vec3(.07,.23,.33);\n        trans=1.-fr-.26*rim;\n        vec3 through=refract(internal,normalize(exitPt-center),1.76);\n        if(dot(through,through)<.1) {\n            depth=entry;\n            return studio(spec,.18)*.14+glint+vec3(.039,.070,.104);\n        }\n        rd=through;\n        ro=exitPt;\n        travel=entry+path;\n    } else if(openGlass>.015) {\n        float a=dot(rd.xy,rd.xy), q=dot(ro.xy,rd.xy);\n        float side=q*q-a*(dot(ro.xy,ro.xy)-sq(17.87));\n        if(side>0. && a>1e-6) {\n            float t=(-q-sqrt(side))/a;\n            vec3 e=ro+rd*t;\n            float h=e.z-z;\n            if(t>.0 && h>-.235 && h<.69) {\n                vec3 normal=normalize(vec3(normalize(e.xy),.55*(h-.2)));\n                glint=vec3(.12,.22,.31)*studio(reflect(rd,normal),.13);\n                glint+=vec3(.05,.13,.20)*(.2+smoothstep(.2,.48,abs(h-.2)));\n                trans=.63;\n            }\n        }\n    }\n    Hit hit=trace(ro,rd);\n    depth=hit.t+travel;\n    vec3 color=hit.t>9000. ? backdrop(uv) : finish(hit,ro+rd*hit.t,rd);\n    return color*trans+glint;\n}\nvec3 develop(vec3 c,vec2 uv) {\n    c*=1.13*(1.-.58*smoothstep(.22,1.31,length(uv)));\n    c=max(vec3(.0),c-.004);\n    c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);\n    return pow(clamp(c,.0,1.),vec3(.47));\n}\n\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    wind(iTime);\n    float tilt=mix(.61,1.32,openCase)+.062*sin(phase*TAU/18.);\n    float angle=-.49+.43*sin(phase*TAU/36.)+.63*openCase;\n    float macro=windowed(phase,vec4(.0,4.,4.7,10.));\n#ifdef WATCH_VIEWER\n    if(uExplode>=0.) macro=0.;\n#endif\n    float height=mix(44.-13.*macro,79.,openCase);\n    vec3 target=vec3(-1.10*macro,-3.15*macro,1.2+3.45*openCase);\n    height=mix(height,17.4,closeUp);\n    tilt=mix(tilt,.74,closeUp);\n    angle=mix(angle,-.48+.38*sin((phase-21.)*.46),closeUp);\n    target=mix(target,vec3(1.7,-5.30,1.04),closeUp);\n    float focalOffset=.0;\n#ifdef WATCH_VIEWER\n    angle+=uView.x;\n    tilt=clamp(tilt+uView.y,.015,1.445);\n    height*=uView.z;\n    focalOffset=uView.w;\n#else\n    if(iMouse.z>0.) {\n        vec2 m=iMouse.xy/iResolution.xy;\n        angle=(m.x-.5)*TAU;\n        tilt=.035+1.37*(1.-m.y);\n    }\n#endif\n    float aspect=iResolution.x/iResolution.y;\n    height*=max(1.,mix(1.10,.77,openCase*(1.-closeUp))/aspect);\n    pixel=height/iResolution.y;\n    vec3 side=vec3(cos(angle),sin(angle),0.);\n    vec3 front=vec3(sin(angle)*sin(tilt),-cos(angle)*sin(tilt),cos(tilt));\n    vec3 up=cross(front,side);\n#ifdef WATCH_VIEWER\n    target+=height*(uPan.x*side+uPan.y*up);\n#endif\n    float distanceToTarget=height*2.36+6.;\n    float focus=distanceToTarget+focalOffset-mix(1.03,1.28,closeUp)+1.55*sin(phase*TAU/9.);\n    vec2 uv=(fragCoord-.5*iResolution.xy)/iResolution.y;\n    float aperture=.0042+.0042*macro+.0065*closeUp;\n    vec3 total=vec3(0.);\n    float coc=0.;\n#if WATCH_QUALITY >= 3 && !defined(WATCH_VIEWER)\n    const int SAMPLES=4;\n#else\n    const int SAMPLES=1;\n#endif\n    for(int i=0;i<SAMPLES;i++) {\n        vec2 q=uv;\n        vec2 lens=zero;\n#ifdef WATCH_VIEWER\n        q+=uJitter/iResolution.y;\n#elif WATCH_QUALITY >= 3\n        float t=float(i);\n        q+=(vec2(mod(t,2.),floor(t*.5))-.5)*.54/iResolution.y;\n        lens=unit(6.283*hashes(fragCoord)+2.4*t)*sqrt((t+.5)/4.)*aperture*focus;\n#endif\n        vec3 ray=normalize((q.x*side+q.y*up)*height-front*distanceToTarget);\n        vec3 shift=lens.x*side+lens.y*up;\n        vec3 ro=target+front*distanceToTarget+shift;\n        ray=normalize(ray*focus-shift);\n        float depth;\n        vec3 col=photograph(ro,ray,uv,depth);\n        float axial=depth*dot(ray,-front);\n        coc=depth>9000. ? 0. : clamp(aperture*(axial-focus)/pixel,-10.,10.);\n        total+=col;\n    }\n    vec3 color=develop(total/float(SAMPLES),uv);\n    color+=(hashes(fragCoord)-.5)/256.;\n#if defined(WATCH_VIEWER) || defined(WATCH_CACHE)\n    fragColor=vec4(color,.5+coc*.047);\n#else\n    fragColor=vec4(color,1.);\n#endif\n}\n",
+      "dependencies": [
+        "a"
+      ],
+      "channels": [
+        {
+          "type": "buffer",
+          "id": "a",
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        },
+        {
+          "type": "none",
+          "id": null,
+          "previous": false,
+          "wrap": "clamp",
+          "filter": "linear",
+          "imageUrl": null,
+          "textureId": null,
+          "cubemapId": null,
+          "faces": null
+        }
+      ],
+      "resolution": null,
+      "format": "rgba32f",
+      "isCommon": false
+    }
+  ],
+  "textures": [],
+  "cubemaps": [],
+  "layout": {
+    "splitRatio": 0.5,
+    "aspectRatio": "16:9",
+    "renderScale": 1
+  }
+}
